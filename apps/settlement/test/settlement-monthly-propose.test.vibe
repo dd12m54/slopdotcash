@@ -492,6 +492,7 @@ layer(Layer.mergeAll(Started, webCrypto), { excludeTestServices: true, timeout: 
           "https://api.github.com/graphql app:",
           "https://api.github.com/graphql app:c1",
           "https://api.github.com/graphql app:",
+          "https://api.github.com/graphql app:c1",
           "https://api.github.com/graphql lib:",
           "https://api.github.com/graphql lib:",
           "https://api.github.com/graphql flaky:",
