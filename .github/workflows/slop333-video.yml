@@ -1,0 +1,51 @@
+name: slop333-video
+
+# Scratch before/after video for slop-333. Lives only on slot/slop-333-video; never merged.
+on:
+  workflow_dispatch:
+
+jobs:
+  video:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/setup
+        with:
+          job: slop333-video
+
+      - name: Install Playwright Chromium and ffmpeg
+        run: |
+          pnpm exec playwright install --with-deps chromium
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+
+      - name: Build base storybook
+        run: pnpm --filter @repo/frontend exec storybook build --output-dir "$GITHUB_WORKSPACE/video-out/sb-base"
+
+      - name: Record base video
+        run: node video333/record.mjs "$GITHUB_WORKSPACE/video-out/sb-base" "$GITHUB_WORKSPACE/video-out/base.webm" "90 pts" "50 pts"
+
+      - name: Apply standings fix
+        run: git apply video333/fix.patch
+
+      - name: Build fixed storybook
+        run: pnpm --filter @repo/frontend exec storybook build --output-dir "$GITHUB_WORKSPACE/video-out/sb-fix"
+
+      - name: Record fixed video
+        run: node video333/record.mjs "$GITHUB_WORKSPACE/video-out/sb-fix" "$GITHUB_WORKSPACE/video-out/fix.webm" "60 pts" "30 pts"
+
+      - name: Convert to MP4 and publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ffmpeg -y -i video-out/base.webm -c:v libx264 -pix_fmt yuv420p -movflags +faststart video-out/base.mp4
+          ffmpeg -y -i video-out/fix.webm -c:v libx264 -pix_fmt yuv420p -movflags +faststart video-out/fix.mp4
+          TAG="slop333-video-${{ github.run_id }}"
+          gh release create "$TAG" video-out/base.mp4 video-out/fix.mp4 --prerelease \
+            --title "slop-333 standings video (run ${{ github.run_id }})" \
+            --notes "Monthly contributor standings before/after. Base: alice 90 pts, bob 50 pts. Fixed: alice 60 pts, bob 30 pts."
+          gh release view "$TAG" --json assets --jq '.assets[] | "\(.name) \(.url)"'
