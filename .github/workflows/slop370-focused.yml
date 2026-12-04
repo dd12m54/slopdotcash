@@ -13,7 +13,7 @@ jobs:
           job: slop370-focused
           verification: "false"
       - name: Run slop-370 repro test
-        run: pnpm -C apps/slopbot exec vitest run test/slopbot-catchup5-groups.test.vibe -t "large pull request merged in another UTC month"
+        run: pnpm -C apps/slopbot exec vitest run
   verify:
     if: ${{ contains(github.ref, 'fix') || contains(github.ref, 'clean') }}
     runs-on: ubuntu-latest
