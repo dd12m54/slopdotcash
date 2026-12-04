@@ -3,6 +3,8 @@ name: slop333-video
 # Scratch before/after video for slop-333. Lives only on slot/slop-333-video; never merged.
 on:
   workflow_dispatch:
+  push:
+    branches: [slot/slop-333-video]
 
 jobs:
   video:
