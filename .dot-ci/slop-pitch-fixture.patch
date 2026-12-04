@@ -1,0 +1,98 @@
+--- a/packages/frontend/test/support/ui/protocol.ts
++++ b/packages/frontend/test/support/ui/protocol.ts
+@@ -182,6 +182,8 @@
+   | { readonly kind: "finalize"; readonly chainId: number }
+   | { readonly kind: "branch"; readonly repository: string; readonly name: string; readonly files: Readonly<Record<string, string | null>> }
+   | { readonly kind: "github"; readonly login: string }
++  | { readonly kind: "denyPitchClipboard" }
++  | { readonly kind: "capturePitch"; readonly stage: "before" | "after" }
+   | { readonly kind: "open"; readonly path: string; readonly tab?: string }
+   | { readonly kind: "tab"; readonly tab: string }
+   | { readonly kind: "where" }
+@@ -250,6 +252,8 @@
+   readonly finalize: number;
+   readonly branch: string;
+   readonly github: null;
++  readonly denyPitchClipboard: null;
++  readonly capturePitch: null;
+   readonly open: Loaded;
+   readonly tab: null;
+   readonly where: string;
+--- a/packages/frontend/test/support/ui/site.ts
++++ b/packages/frontend/test/support/ui/site.ts
+@@ -512,6 +512,9 @@
+     const browser: Browser | null = context.context.browser();
+     if (browser === null) throw new Error("site: the Vitest browser has no Playwright browser");
+-    opened = await browser.newContext({ viewport: { width: 1280, height: 900 } });
++    opened = await browser.newContext({
++      viewport: { width: 1280, height: 900 },
++      recordVideo: { dir: join(repoRoot, ".cache", "requested-pitch-recordings"), size: { width: 1280, height: 900 } },
++    });
+     made = { context: opened, tabs: new Map(), holds: new Map(), canned: new Map(), chains, sent: [], console: [], failed: [], allowed: [], current: "main", consenting: "", cookiesBlocked: false, restore: undefined, wallets: undefined, clocked: false, closed: false, downloaded: undefined };
+     const created = made;
+     watch(opened, created);
+@@ -839,6 +842,26 @@
+     case "github":
+       session.consenting = op.login;
+       return null;
++    case "denyPitchClipboard":
++      await session.context.addInitScript(() => {
++        Object.defineProperty(navigator, "clipboard", {
++          configurable: true,
++          value: { writeText: () => Promise.reject(new DOMException("Synthetic clipboard denial", "NotAllowedError")) },
++        });
++      });
++      return null;
++    case "capturePitch": {
++      const evidence = join(repoRoot, "qa-evidence");
++      mkdirSync(evidence, { recursive: true });
++      const image = op.stage === "before" ? "before.png" : "after.png";
++      const page = pageOf(session);
++      await page.screenshot({ path: join(evidence, image), fullPage: true, animations: "disabled" });
++      const video = page.video();
++      if (video === null) throw new Error("No Playwright video for requested-pitch page");
++      await page.close();
++      await video.saveAs(join(evidence, op.stage === "before" ? "before.webm" : "after.webm"));
++      return null;
++    }
+     case "open": {
+       const opened = await tab(session, op.tab ?? session.current);
+       const destination = `${site}${op.path}`;
+--- /dev/null
++++ b/packages/frontend/test/requested-pitch.browser.test.tsx
+@@ -0,0 +1,35 @@
++// spec/ui/copy.md, "Success settles back to ready; failure stays until the next attempt"
++import { expect, it } from "vitest";
++import { commands } from "vitest/browser";
++import { named, origin, shown, site } from "./support/ui/browser.ts";
++
++const repository = "acme-fixture/widgets";
++const pitch = `3 Slop contributors with merged work want to work on ${repository}. List it free at ${origin}/projects/new`;
++const pitchText = { text: pitch, exact: true };
++const failure = `Copy failed. Select and copy the text. — Copy pitch for ${repository}`;
++
++for (const stage of ["before", "after"] as const) {
++  it(`requested pitch clipboard refusal ${stage}`, async () => {
++    await site.start();
++    try {
++      await commands.site({ kind: "denyPitchClipboard" });
++      await site.serve("/api/v1/repo-requests", 200, {
++        repos: [{ repo: repository, count: 3, newestAt: "2026-11-20T09:00:00.000Z" }],
++        mine: null,
++      });
++      expect((await site.open("/requested")).status).toBe(200);
++      const copy = named("button", `Copy pitch for ${repository}`);
++      await shown(copy).toMatchObject({ visible: true });
++      await new Promise<void>((resolve) => setTimeout(resolve, 900)); // Hold the ready state for the capture.
++      await site.click(copy);
++      const failed = named("button", failure);
++      await shown(failed).toMatchObject({ visible: true, focused: true });
++      expect((await site.read(pitchText)).visible).toBe(stage === "after");
++      expect((await site.sent()).some((call) => call.method === "GET" && call.path === "/api/v1/repo-requests")).toBe(true);
++      await new Promise<void>((resolve) => setTimeout(resolve, 1600)); // Hold the result for the capture.
++      await commands.site({ kind: "capturePitch", stage });
++    } finally {
++      await site.stop();
++    }
++  });
++}
