@@ -3,6 +3,8 @@ name: slop-320-video
 # Scratch before/after recording for the slop-320 static 404 brand fix.
 # Lives only on the fork's slot/slop-320-video branch; never merged anywhere.
 on:
+  push:
+    branches: [slot/slop-320-video]
   workflow_dispatch:
     inputs:
       base_sha:
@@ -29,7 +31,7 @@ jobs:
       - name: Extract base public files
         run: |
           mkdir -p base-extract
-          git archive "${{ inputs.base_sha }}" apps/app/public | tar -x -C base-extract
+          git archive "${{ inputs.base_sha || '1b92426496eceab69b3a231014d721ab39620efd' }}" apps/app/public | tar -x -C base-extract
           ls base-extract/apps/app/public
 
       - name: Install Playwright
@@ -63,4 +65,4 @@ jobs:
           echo "release tag: $TAG"
           gh release create "$TAG" slop-320-before.mp4 slop-320-after.mp4 --prerelease \
             --title "slop-320 404 brand before/after (run ${{ github.run_id }})" \
-            --notes "Before: base ${{ inputs.base_sha }} static 404 page on a slop.tech host names slop.cash. After: fixed page names slop.tech on slop.tech and stays slop.cash on slop.cash. Scratch evidence for the slop-320 candidate; delete after use."
+            --notes "Before: base ${{ inputs.base_sha || '1b92426496eceab69b3a231014d721ab39620efd' }} static 404 page on a slop.tech host names slop.cash. After: fixed page names slop.tech on slop.tech and stays slop.cash on slop.cash. Scratch evidence for the slop-320 candidate; delete after use."
