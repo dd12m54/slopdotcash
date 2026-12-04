@@ -1,0 +1,53 @@
+name: Slop requested pitch full verify
+on:
+  push:
+    branches: [dot-ci/slop-pitch-latest-20261205]
+    paths: [.github/workflows/dot-slop-pitch-full-verify.yml]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'dd12m54/slopdotcash' && github.ref == 'refs/heads/dot-ci/slop-pitch-latest-20261205'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      TURBO_TELEMETRY_DISABLED: '1'
+      TURBO_CACHE: local:rw
+      VITEST_MAX_WORKERS: '2'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify the source pin and apply only the candidate change
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --exit-code 1b92426496eceab69b3a231014d721ab39620efd -- . ':!.dot-ci/slop-pitch-after.patch' ':!.github/workflows/dot-slop-pitch-full-verify.yml'
+          git apply --check .dot-ci/slop-pitch-after.patch
+          git apply .dot-ci/slop-pitch-after.patch
+          test "$(git diff --name-only)" = packages/frontend/src/screens/requested/RequestedRepos.tsx
+          git diff --check
+          test "$(git hash-object packages/frontend/src/screens/requested/RequestedRepos.tsx)" = b110b6ee1cd9eee0898127db9ff8fc2821e49870
+      - name: Set up the repository's offline verification toolchain
+        uses: ./.github/actions/setup
+        with:
+          job: verify
+          verification: 'true'
+          cache-verification: 'false'
+          publication: 'false'
+          solana: 'true'
+      - name: Run the required full verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/dot-pitch-verify"
+          pnpm verify --continue --concurrency=3 --summarize --log-order=stream 2>&1 | tee "$RUNNER_TEMP/dot-pitch-verify/verify.log"
+      - name: Save verify output
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: slop-requested-pitch-full-verification
+          path: ${{ runner.temp }}/dot-pitch-verify/verify.log
+          if-no-files-found: ignore
+          retention-days: 3
