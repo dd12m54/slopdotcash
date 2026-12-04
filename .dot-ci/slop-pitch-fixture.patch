@@ -20,7 +20,18 @@
    readonly where: string;
 --- a/packages/frontend/test/support/ui/site.ts
 +++ b/packages/frontend/test/support/ui/site.ts
-@@ -839,6 +839,21 @@
+@@ -512,6 +512,9 @@
+     const browser: Browser | null = context.context.browser();
+     if (browser === null) throw new Error("site: the Vitest browser has no Playwright browser");
+-    opened = await browser.newContext({ viewport: { width: 1280, height: 900 } });
++    opened = await browser.newContext({
++      viewport: { width: 1280, height: 900 },
++      recordVideo: { dir: join(repoRoot, ".cache", "requested-pitch-recordings"), size: { width: 1280, height: 900 } },
++    });
+     made = { context: opened, tabs: new Map(), holds: new Map(), canned: new Map(), chains, sent: [], console: [], failed: [], allowed: [], current: "main", consenting: "", cookiesBlocked: false, restore: undefined, wallets: undefined, clocked: false, closed: false, downloaded: undefined };
+     const created = made;
+     watch(opened, created);
+@@ -839,6 +842,26 @@
      case "github":
        session.consenting = op.login;
        return null;
@@ -36,7 +47,12 @@
 +      const evidence = join(repoRoot, "qa-evidence");
 +      mkdirSync(evidence, { recursive: true });
 +      const image = op.stage === "before" ? "before.png" : "after.png";
-+      await pageOf(session).screenshot({ path: join(evidence, image), fullPage: true, animations: "disabled" });
++      const page = pageOf(session);
++      await page.screenshot({ path: join(evidence, image), fullPage: true, animations: "disabled" });
++      const video = page.video();
++      if (video === null) throw new Error("No Playwright video for requested-pitch page");
++      await page.close();
++      await video.saveAs(join(evidence, op.stage === "before" ? "before.webm" : "after.webm"));
 +      return null;
 +    }
      case "open": {
@@ -44,7 +60,7 @@
        const destination = `${site}${op.path}`;
 --- /dev/null
 +++ b/packages/frontend/test/requested-pitch.browser.test.tsx
-@@ -0,0 +1,33 @@
+@@ -0,0 +1,35 @@
 +// spec/ui/copy.md, "Success settles back to ready; failure stays until the next attempt"
 +import { expect, it } from "vitest";
 +import { commands } from "vitest/browser";
@@ -67,11 +83,13 @@
 +      expect((await site.open("/requested")).status).toBe(200);
 +      const copy = named("button", `Copy pitch for ${repository}`);
 +      await shown(copy).toMatchObject({ visible: true });
++      await new Promise<void>((resolve) => setTimeout(resolve, 900)); // Hold the ready state for the capture.
 +      await site.click(copy);
 +      const failed = named("button", failure);
 +      await shown(failed).toMatchObject({ visible: true, focused: true });
 +      expect((await site.read(pitchText)).visible).toBe(stage === "after");
 +      expect((await site.sent()).some((call) => call.method === "GET" && call.path === "/api/v1/repo-requests")).toBe(true);
++      await new Promise<void>((resolve) => setTimeout(resolve, 1600)); // Hold the result for the capture.
 +      await commands.site({ kind: "capturePitch", stage });
 +    } finally {
 +      await site.stop();
