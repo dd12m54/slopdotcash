@@ -13,18 +13,18 @@ const actors = {
   dave: { id: "U_kgDOAAAD7A", login: "dave" },
 };
 
-function row(key: string, actor: { id: string; login: string }, category: string, amount: number, occurredAt: string): JournalRow {
-  return { recordedAt: occurredAt, award: { key, actor, projectId: "slop", category, amount, occurredAt } };
+function row(key: string, actor: { id: string; login: string }, category: string, amount: number, occurredAt: string, sourceId: string, sourceUrl: string, workUnitId: string): JournalRow {
+  return { recordedAt: occurredAt, award: { key, actor, projectId: "slop", category, amount, occurredAt, sourceId, sourceUrl, workUnitId, provisional: false } };
 }
 
 export const journal = {
   generatedAt: "2026-11-17T00:00:00.000Z",
   revisions: [
-    row("a1", actors.alice, "merged-pull-request", 30, "2026-11-05T10:00:00.000Z"),
-    row("b1", actors.bob, "merged-pull-request", 30, "2026-11-06T10:00:00.000Z"),
-    row("b2", actors.bob, "slopbot-penalty", -50, "2026-11-07T10:00:00.000Z"),
-    row("c1", actors.carol, "merged-pull-request", 20, "2026-10-02T10:00:00.000Z"),
-    row("d1", actors.dave, "resolved-issue", 30, "2026-11-08T10:00:00.000Z"),
+    row("a1", actors.alice, "substantive-review", 30, "2026-11-05T10:00:00.000Z", "PRR_1", "https://github.com/SlopDotCash/slopdotcash/pull/1#pullrequestreview-1", "wu-r1"),
+    row("a2", actors.alice, "evaluated-contribution", 60, "2026-11-06T10:00:00.000Z", "eval-1", "https://github.com/SlopDotCash/slopdotcash/pull/1#pullrequestreview-1", "wu-e1"),
+    row("b1", actors.bob, "substantive-review", 30, "2026-11-06T10:00:00.000Z", "PRR_3", "https://github.com/SlopDotCash/slopdotcash/pull/2#pullrequestreview-3", "wu-r3"),
+    row("b2", actors.bob, "substantive-review", 20, "2026-11-07T10:00:00.000Z", "PRR_4", "https://github.com/SlopDotCash/slopdotcash/pull/2#pullrequestreview-4", "wu-r4"),
+    row("c1", actors.carol, "merged-pull-request", 20, "2026-10-02T10:00:00.000Z", "PR_9", "https://github.com/SlopDotCash/slopdotcash/pull/9", "wu-9"),
   ],
 };
 
