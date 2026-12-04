@@ -793,7 +793,7 @@ describe("slop-311 video", () => {
       now,
     );
     await site.sql(
-      "INSERT INTO notifications(event_key,recipient_github_id,kind,subject,detail,action_path,source_at,created_at) VALUES(?,?,'security_case',?,?,?,?)",
+      "INSERT INTO notifications(event_key,recipient_github_id,kind,subject,detail,action_path,source_at,created_at) VALUES(?,?,'security_case',?,?,?,?,?)",
       `security-case:${caseId}:1`,
       String(users.rae.id),
       caseId,
