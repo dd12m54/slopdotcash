@@ -616,6 +616,24 @@ describe("Read a contributor's profile over the published", () => {
     await site.restore();
   });
 
+  // spec/frontend/views.md, "Story: Read a contributor's profile"; spec/frontend/projections.md, "Project visibility, collection and installation have separate predicates"
+  it("a profile leaves a project retired since the snapshot out of its projects", async () => {
+    const { leader, primary, registry } = await publishPoints();
+    const projectIds = [...new Set(registry.registered.map((repository) => repository.projectId))];
+    const skillPaths = new Map(registry.projects.map((project) => [project.id, project.skillSourcePath]));
+    await site.serve("/api/v1/projects", 200, {
+      schemaVersion: "1",
+      projects: projectIds.map((id) => {
+        const manifest = pointsManifest(id, registry.registered.filter((repository) => repository.projectId === id), skillPaths.get(id));
+        return id === primary.projectId ? { ...manifest, listingTier: "retired", status: "paused" } : manifest;
+      }),
+    });
+    await profileOf(leader);
+    await shown(contributorProfile).toMatchObject({ visible: true });
+    await shown(projects).toMatchObject({ count: 0 });
+    await accessible();
+  });
+
   // spec/frontend/requests.md, "Loading, empty, stale, denied, invalid and unavailable remain distinct"; spec/ui/status.md, "Read states show loading, emptiness, staleness and failure differently"; spec/points/projectionTransport.md, "A reset read of the published index or a shard is repeated at most three times"
   it("a Points journal that cannot load keeps the", async () => {
     const { leader } = await publishPoints();
