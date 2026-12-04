@@ -1,0 +1,66 @@
+name: slop-320-video
+
+# Scratch before/after recording for the slop-320 static 404 brand fix.
+# Lives only on the fork's slot/slop-320-video branch; never merged anywhere.
+on:
+  workflow_dispatch:
+    inputs:
+      base_sha:
+        description: 'base commit whose 404 page is the "before" build'
+        required: true
+        default: '1b92426496eceab69b3a231014d721ab39620efd'
+        type: string
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Extract base public files
+        run: |
+          mkdir -p base-extract
+          git archive "${{ inputs.base_sha }}" apps/app/public | tar -x -C base-extract
+          ls base-extract/apps/app/public
+
+      - name: Install Playwright
+        run: |
+          mkdir -p rec
+          cp slop-320-record.mjs rec/
+          cd rec
+          npm init -y
+          npm install playwright
+          npx playwright install --with-deps chromium
+
+      - name: Record before/after
+        env:
+          BASE_DIR: ${{ github.workspace }}/base-extract/apps/app/public
+          FIXED_DIR: ${{ github.workspace }}/apps/app/public
+          VIDEO_OUT: ${{ github.workspace }}/videos-raw
+        run: node rec/slop-320-record.mjs
+
+      - name: Convert to MP4
+        run: |
+          for name in slop-320-before slop-320-after; do
+            ffmpeg -y -i "videos-raw/$name.webm" -c:v libx264 -pix_fmt yuv420p -movflags +faststart "$name.mp4"
+          done
+          ls -la ./*.mp4
+
+      - name: Upload videos as release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="slop-320-video-${{ github.run_id }}"
+          echo "release tag: $TAG"
+          gh release create "$TAG" slop-320-before.mp4 slop-320-after.mp4 --prerelease \
+            --title "slop-320 404 brand before/after (run ${{ github.run_id }})" \
+            --notes "Before: base ${{ inputs.base_sha }} static 404 page on a slop.tech host names slop.cash. After: fixed page names slop.tech on slop.tech and stays slop.cash on slop.cash. Scratch evidence for the slop-320 candidate; delete after use."
