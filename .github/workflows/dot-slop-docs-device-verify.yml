@@ -1,0 +1,52 @@
+name: Slop device documentation full verify
+on:
+  push:
+    branches: [dot-ci/slop-docs-device-20261205]
+    paths: [.github/workflows/dot-slop-docs-device-verify.yml]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'dd12m54/slopdotcash' && github.ref == 'refs/heads/dot-ci/slop-docs-device-20261205'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      TURBO_TELEMETRY_DISABLED: '1'
+      TURBO_CACHE: local:rw
+      VITEST_MAX_WORKERS: '2'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify the documentation-only source pin
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 04aadbbe6eaa60b552c42cc3f176c6e3356242c7
+          test "$(git diff --name-only HEAD^ 1b92426496eceab69b3a231014d721ab39620efd)" = AGENTS.md
+          git diff --check 1b92426496eceab69b3a231014d721ab39620efd
+          test "$(git hash-object AGENTS.md)" = 127a532694676268032e67ca61c2ee14c6965f1a
+          test -f apps/app/README.md
+      - name: Set up the repository's offline verification toolchain
+        uses: ./.github/actions/setup
+        with:
+          job: verify
+          verification: 'true'
+          cache-verification: 'false'
+          publication: 'false'
+          solana: 'true'
+      - name: Run the required full verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/dot-docs-device-verify"
+          pnpm verify --continue --concurrency=3 --summarize --log-order=stream 2>&1 | tee "$RUNNER_TEMP/dot-docs-device-verify/verify.log"
+      - name: Save verify output
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: slop-device-documentation-full-verification
+          path: ${{ runner.temp }}/dot-docs-device-verify/verify.log
+          if-no-files-found: ignore
+          retention-days: 3
