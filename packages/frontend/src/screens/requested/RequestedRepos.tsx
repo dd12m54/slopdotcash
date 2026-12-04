@@ -134,23 +134,27 @@ function Board({ view, origin, onRetry, onCopy }: Pick<RequestedReposProps, "vie
           </TableRow>
         </TableHeader>
         <TableBody>
-          {board.repos.map((row) => (
-            <TableRow key={row.repo}>
-              <TableHead scope="row" className="whitespace-nowrap text-foreground">
-                <RepoLink repo={row.repo} />
-              </TableHead>
-              <TableCell className="whitespace-nowrap tabular-nums">{row.count}</TableCell>
-              <TableCell className="whitespace-nowrap">{formatDate(row.newestAt)}</TableCell>
-              <TableCell className="whitespace-nowrap">
-                <CopyButton
-                  text={pitchText(row.count, row.repo, pitchTo)}
-                  label={`Copy pitch for ${row.repo}`}
-                  labels={{ ready: "Copy pitch", copied: "Copied.", failed: "Copy failed. Select and copy the text." }}
-                  onCopy={onCopy}
-                />
-              </TableCell>
-            </TableRow>
-          ))}
+          {board.repos.map((row) => {
+            const pitch = pitchText(row.count, row.repo, pitchTo);
+            return (
+              <TableRow key={row.repo}>
+                <TableHead scope="row" className="whitespace-nowrap text-foreground">
+                  <RepoLink repo={row.repo} />
+                </TableHead>
+                <TableCell className="whitespace-nowrap tabular-nums">{row.count}</TableCell>
+                <TableCell className="whitespace-nowrap">{formatDate(row.newestAt)}</TableCell>
+                <TableCell className="min-w-72 space-y-2 whitespace-normal">
+                  <p className="max-w-sm whitespace-normal wrap-anywhere select-text text-sm">{pitch}</p>
+                  <CopyButton
+                    text={pitch}
+                    label={`Copy pitch for ${row.repo}`}
+                    labels={{ ready: "Copy pitch", copied: "Copied.", failed: "Copy failed. Select and copy the text." }}
+                    onCopy={onCopy}
+                  />
+                </TableCell>
+              </TableRow>
+            );
+          })}
         </TableBody>
       </Table>
     </div>
