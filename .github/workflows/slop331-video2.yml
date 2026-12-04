@@ -65,7 +65,7 @@ jobs:
           mkdir -p /tmp/pw && cd /tmp/pw
           npm init -y >/dev/null
           npm install playwright@1.57.0
-          which google-chrome google-chrome-stable chromium chromium-browser || true
+          npx playwright install chromium
       - name: Record story
         run: |
           python3 -m http.server 6006 -d packages/frontend/storybook-static >/tmp/http.log 2>&1 &
