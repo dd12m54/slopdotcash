@@ -16,8 +16,8 @@ import { type CycleShare, moneyReceived, shownRecords } from "./profile.ts";
 import { profileCard, profileCardTitle } from "./ProfileActivity.tsx";
 
 export type ProfilePaymentsProps = {
-  /** The member's archived cycle rows, once the cycle index is read. */
-  cycles: ReadonlyArray<CycleShare> | undefined;
+  /** The member's archived cycle rows, with the cycle index read that produced them. */
+  cycles: Shown<ReadonlyArray<CycleShare>>;
   /** The decimal GitHub id the payment records are kept under, when it is known. */
   githubId: string | undefined;
   /** Direct transfers to the member. */
@@ -124,8 +124,8 @@ function directEntry(payment: DirectTransfer, nameOf: ProfilePaymentsProps["name
   };
 }
 
-function Notices({ direct, vault }: Pick<ProfilePaymentsProps, "direct" | "vault">) {
-  const failed = [direct, vault].filter((read) => !settled.has(read.status) && !pending.has(read.status));
+function Notices({ cycles, direct, vault }: Pick<ProfilePaymentsProps, "cycles" | "direct" | "vault">) {
+  const failed = [cycles, direct, vault].filter((read) => !settled.has(read.status) && !pending.has(read.status));
   if (failed.length > 0) {
     return (
       <p role="status" className="flex items-center gap-2">
@@ -142,13 +142,14 @@ function Notices({ direct, vault }: Pick<ProfilePaymentsProps, "direct" | "vault
 /** One record list keeping archived awards, direct transfers and vault payments distinct, with the money received over all time. */
 export function ProfilePayments({ cycles, githubId, direct, vault, nameOf, nowMs, tier }: ProfilePaymentsProps) {
   const [showAll, setShowAll] = useState(false);
+  const cycleRows = settled.has(cycles.status) ? (cycles.value ?? []) : undefined;
   const directRows = settled.has(direct.status) ? (direct.value ?? []) : undefined;
   const vaultRows = settled.has(vault.status) ? (vault.value ?? []) : undefined;
-  const total = githubId === undefined ? undefined : moneyReceived({ tier, cycles, direct: directRows, vault: vaultRows });
-  const failed = githubId === undefined || !(settled.has(direct.status) || pending.has(direct.status)) || !(settled.has(vault.status) || pending.has(vault.status));
-  const loading = githubId !== undefined && !failed && (cycles === undefined || pending.has(direct.status) || pending.has(vault.status));
+  const total = githubId === undefined ? undefined : moneyReceived({ tier, cycles: cycleRows, direct: directRows, vault: vaultRows });
+  const failed = githubId === undefined || !(settled.has(cycles.status) || pending.has(cycles.status)) || !(settled.has(direct.status) || pending.has(direct.status)) || !(settled.has(vault.status) || pending.has(vault.status));
+  const loading = githubId !== undefined && !failed && (pending.has(cycles.status) || pending.has(direct.status) || pending.has(vault.status));
   const entries = [
-    ...(cycles ?? []).map((share) => cycleEntry(share, nameOf, nowMs)),
+    ...(cycleRows ?? []).map((share) => cycleEntry(share, nameOf, nowMs)),
     ...(directRows ?? []).map((payment) => directEntry(payment, nameOf)),
     ...(vaultRows ?? []).map((payment) => ({ id: `vault:${payment.id}`, sortAt: payment.indexedAt, content: <VaultPaymentRecord payment={payment} projectName={nameOf(payment.projectId)} /> })),
   ].sort((left, right) => right.sortAt.localeCompare(left.sortAt) || left.id.localeCompare(right.id));
@@ -169,7 +170,7 @@ export function ProfilePayments({ cycles, githubId, direct, vault, nameOf, nowMs
         </strong>
         Received
       </p>
-      {githubId === undefined ? null : <Notices direct={direct} vault={vault} />}
+      {githubId === undefined ? null : <Notices cycles={cycles} direct={direct} vault={vault} />}
       {entries.length > 0 ? (
         <ul data-ui-reveal="" className="flex flex-col divide-y divide-border">
           {(showAll ? entries : entries.slice(0, shownRecords)).map((entry) => (
@@ -178,7 +179,7 @@ export function ProfilePayments({ cycles, githubId, direct, vault, nameOf, nowMs
         </ul>
       ) : loading ? (
         <Skeleton shape="list" count={2} label="Loading payments" />
-      ) : directRows !== undefined && vaultRows !== undefined ? (
+      ) : cycleRows !== undefined && directRows !== undefined && vaultRows !== undefined ? (
         <p className="text-muted-foreground">None yet</p>
       ) : null}
       {entries.length > shownRecords ? (

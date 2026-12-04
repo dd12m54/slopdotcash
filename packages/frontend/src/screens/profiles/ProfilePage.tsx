@@ -338,11 +338,11 @@ function Wallet({ reads, actor, shares }: Pick<Board, "reads"> & { actor: Profil
 
 const unread: Shown<never> = { status: "Idle", value: undefined };
 
-function Payments({ board, githubId, shares, cycles }: { board: Board; githubId: string; shares: ReturnType<typeof cycleShares>; cycles: boolean }) {
+function Payments({ board, githubId, shares }: { board: Board; githubId: string; shares: ReturnType<typeof cycleShares> }) {
   const scope = `actor:${githubId}`;
   const direct = useShownRead(board.section.direct, scope);
   const vault = useShownRead(board.reads.vault, scope);
-  return <ProfilePayments cycles={cycles ? shares : undefined} githubId={githubId} direct={direct} vault={vault} nameOf={(id) => projectName(board.boot, id)} nowMs={board.nowMs} tier={board.tier} />;
+  return <ProfilePayments cycles={{ status: board.cycles.status, value: board.cycles.value === undefined ? undefined : shares, onRetry: board.cycles.onRetry }} githubId={githubId} direct={direct} vault={vault} nameOf={(id) => projectName(board.boot, id)} nowMs={board.nowMs} tier={board.tier} />;
 }
 
 function Projects({ boot, standings, actor }: Pick<Board, "boot" | "standings"> & { actor: ProfileActor }) {
@@ -415,9 +415,9 @@ function Recorded({ board, actor, history, applied, census, own, joined, joinSta
   const matched = (standings?.views ?? []).some((view) => view.leaders.some((leader) => leader.actor.id === actor.id));
   const payments =
     githubId === undefined ? (
-      <ProfilePayments cycles={cycles.value === undefined ? undefined : shares} githubId={undefined} direct={unread} vault={unread} nameOf={(id) => projectName(boot, id)} nowMs={nowMs} tier={tier} />
+      <ProfilePayments cycles={{ status: cycles.status, value: cycles.value === undefined ? undefined : shares, onRetry: cycles.onRetry }} githubId={undefined} direct={unread} vault={unread} nameOf={(id) => projectName(boot, id)} nowMs={nowMs} tier={tier} />
     ) : (
-      <Payments board={board} githubId={githubId} shares={shares} cycles={cycles.value !== undefined} />
+      <Payments board={board} githubId={githubId} shares={shares} />
     );
   const shared = { login, actorId: actor.id, census, history, own, joined, joinStatus, x: product ? x : undefined, payments };
   if (!matched && shares.length === 0 && global === undefined) {

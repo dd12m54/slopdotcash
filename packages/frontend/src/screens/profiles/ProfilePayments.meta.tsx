@@ -5,7 +5,7 @@ import type { ProfilePaymentsProps } from "./ProfilePayments.tsx";
 
 export const meta: ComponentMeta<ProfilePaymentsProps> = {
   args: {
-    cycles: shares,
+    cycles: { status: "Current", value: shares },
     githubId: "1001",
     direct: { status: "Current", value: transfers },
     vault: { status: "Empty", value: [] },
@@ -16,7 +16,8 @@ export const meta: ComponentMeta<ProfilePaymentsProps> = {
   examples: {
     NoIdentity: { githubId: undefined, direct: { status: "Idle", value: undefined }, vault: { status: "Idle", value: undefined } },
     DirectFailed: { direct: { status: "Failed", value: undefined, onRetry: () => undefined } },
-    Nothing: { cycles: [], direct: { status: "Empty", value: [] } },
+    CyclesFailed: { cycles: { status: "Unavailable", value: undefined, onRetry: () => undefined } },
+    Nothing: { cycles: { status: "Empty", value: [] }, direct: { status: "Empty", value: [] } },
   },
   play: {
     // spec/frontend/projections.md, "Ordinary public payment rows require finalized evidence and a public account"
@@ -31,6 +32,10 @@ export const meta: ComponentMeta<ProfilePaymentsProps> = {
     // spec/frontend/projections.md, "Ordinary public payment rows require finalized evidence and a public account"
     DirectFailed: async () => {
       await expect([screen.getByRole("button", { name: "Retry payment records" }), screen.getByRole("img", { name: "Unavailable" })]).toEqual([expect.anything(), expect.anything()]);
+    },
+    // spec/frontend/requests.md, "Loading, empty, stale, denied, invalid and unavailable remain distinct"
+    CyclesFailed: async () => {
+      await expect([screen.getByRole("button", { name: "Retry payment records" }), screen.getByRole("img", { name: "Unavailable" }), screen.queryByText("None yet")]).toEqual([expect.anything(), expect.anything(), null]);
     },
     // spec/frontend/projections.md, "Ordinary public payment rows require finalized evidence and a public account"
     Nothing: async () => {
