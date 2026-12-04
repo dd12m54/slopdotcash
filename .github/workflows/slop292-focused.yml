@@ -1,0 +1,18 @@
+name: slop292-focused
+on:
+  push:
+    branches: ['slot/slop-292-nearest']
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+        with:
+          job: slop292-focused
+          verification: "false"
+      - name: Run served-shell test
+        run: pnpm --filter @repo/app exec vitest run test/app.test.vibe
