@@ -1,0 +1,69 @@
+name: slop292-video
+on:
+  push:
+    branches: ['slot/slop-292-video']
+permissions:
+  contents: write
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: base
+            ref: 1b92426496eceab69b3a231014d721ab39620efd
+          - label: fixed
+            ref: slot/slop-292-gate
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.ref }}
+      - uses: actions/checkout@v7
+        with:
+          ref: slot/slop-292-video
+          path: .slop292-scripts
+          sparse-checkout: .github/slop292-video
+      - uses: ./.github/actions/setup
+        with:
+          job: slop292-video-${{ matrix.label }}
+          verification: "true"
+      - name: Build app
+        run: pnpm all build --filter=@repo/app --concurrency=3 --log-order=stream
+      - name: Produce served shell
+        env:
+          SERVED_OUT: ${{ github.workspace }}/served-secure.html
+        run: |
+          cp .slop292-scripts/.github/slop292-video/video-capture.test.ts apps/app/test/video-capture.test.ts
+          pnpm --filter @repo/app exec vitest run test/video-capture.test.ts
+      - name: Record video
+        run: |
+          mkdir -p video-out
+          cd apps/app && node ../../.slop292-scripts/.github/slop292-video/record.mjs "$GITHUB_WORKSPACE/apps/app/dist" "$GITHUB_WORKSPACE/served-secure.html" "$GITHUB_WORKSPACE/video-out"
+          ls -la "$GITHUB_WORKSPACE/video-out"
+      - name: Convert to MP4
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          webm=$(ls video-out/*.webm | head -1)
+          ffmpeg -y -i "$webm" -c:v libx264 -pix_fmt yuv420p -movflags +faststart "${{ matrix.label }}.mp4"
+          ls -la "${{ matrix.label }}.mp4"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: slop292-${{ matrix.label }}
+          path: ${{ matrix.label }}.mp4
+  release:
+    needs: record
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: slop292-*
+          merge-multiple: true
+      - name: Upload release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="slop-292-video-${{ github.run_id }}"
+          gh release create "$TAG" base.mp4 fixed.mp4 --repo dd12m54/slopdotcash --prerelease --title "slop-292 secure-your-repo before/after" --notes "Base develop 1b9242649 vs fix slot/slop-292-gate. Served shell produced by the repo worker documents() over the built shell; page recorded with Playwright recordVideo, converted to MP4."
+          echo "tag: $TAG"
