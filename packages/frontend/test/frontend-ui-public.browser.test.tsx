@@ -705,6 +705,30 @@ describe("Read a contributor's profile over the published", () => {
     await shown(pastCycle).toMatchObject({ visible: true });
     await accessible();
   });
+
+  // spec/frontend/requests.md, "Loading, empty, stale, denied, invalid and unavailable remain distinct"; spec/frontend/projections.md, "Ordinary public payment rows require finalized evidence and a public account"
+  it("a cycle index that cannot load keeps the received total unavailable", async () => {
+    const { leader } = await publishPoints();
+    const cyclesIndexPath = "/data/cycles/index.json";
+    await site.allow(`^503 GET ${cyclesIndexPath}$`, "^console Failed to load resource: the server responded with a status of 503");
+    await site.fail("GET", cyclesIndexPath, 503, "Cycle index temporarily unavailable");
+    await profileOf(leader);
+    const payments = named("region", "Awards and payments");
+    const retry = named("button", "Retry payment records", { within: payments });
+    await shown(retry).toMatchObject({ visible: true });
+    await shown(named("img", "Unavailable", { within: payments })).toMatchObject({ visible: true });
+    await shown({ text: "None yet", within: payments }).toMatchObject({ count: 0 });
+    await shown(named("link", `GitHub · @${leader.login}`)).toMatchObject({ visible: true });
+
+    await site.serve(cyclesIndexPath, 200, { schemaVersion: "1", generatedAt: new Date().toISOString(), cycles: [] });
+    await site.unfail("GET", cyclesIndexPath);
+    await site.click(retry);
+    await shown(retry).toMatchObject({ count: 0 });
+    await shown(named("img", "Unavailable", { within: payments })).toMatchObject({ count: 0 });
+    await expect.poll(() => textOf(payments), { timeout: journeyMs }).toContain("$0");
+    await shown({ text: "None yet", within: payments }).toMatchObject({ visible: true });
+    await accessible();
+  });
 });
 
 const configuredPool = pool("j4-pool-set", 1440, "500000000", "$500");
