@@ -1,0 +1,61 @@
+name: Slop requested-pitch walkthrough videos
+on:
+  push:
+    branches:
+      - dot-ci/slop-pitch-video-20261204
+    paths:
+      - .github/workflows/dot-ci-slop-pitch-video.yml
+
+permissions:
+  contents: read
+
+jobs:
+  walkthroughs:
+    if: github.repository == 'dd12m54/slopdotcash' && github.ref == 'refs/heads/dot-ci/slop-pitch-video-20261204'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      TURBO_TELEMETRY_DISABLED: '1'
+      TURBO_CACHE: local:rw
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .nvmrc
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+        with:
+          run_install: false
+      - name: Verify baseline and confined patches
+        shell: bash
+        run: |
+          git diff --exit-code ec7dd6b6d9d418a2e5d6d916d6bde29d5b14e115 -- . ':!.dot-ci' ':!.github/workflows/dot-ci-slop-pitch-evidence.yml' ':!.github/workflows/dot-ci-slop-pitch-video.yml'
+          git apply --check .dot-ci/slop-pitch-fixture.patch
+          git apply --check .dot-ci/slop-pitch-after.patch
+          git apply .dot-ci/slop-pitch-fixture.patch
+      - name: Install pinned public workspace and headless browser
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm rebuild esbuild workerd
+          pnpm run prepare
+          pnpm exec playwright install --with-deps --only-shell chromium
+      - name: Capture actual baseline app
+        run: pnpm --filter @repo/frontend run test:browser test/requested-pitch.browser.test.tsx -t "clipboard refusal before"
+      - name: Capture actual proposed app with identical fixture
+        run: |
+          git apply .dot-ci/slop-pitch-after.patch
+          pnpm --filter @repo/frontend run test:browser test/requested-pitch.browser.test.tsx -t "clipboard refusal after"
+      - name: Upload app recordings and screenshots from synthetic fixture
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: slop-requested-pitch-walkthroughs
+          path: |
+            qa-evidence/before.png
+            qa-evidence/after.png
+            qa-evidence/before.webm
+            qa-evidence/after.webm
+          retention-days: 3
+          if-no-files-found: error
