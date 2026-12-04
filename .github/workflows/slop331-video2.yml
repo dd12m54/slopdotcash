@@ -65,7 +65,7 @@ jobs:
           mkdir -p /tmp/pw && cd /tmp/pw
           npm init -y >/dev/null
           npm install playwright@1.57.0
-          npx playwright install chromium
+          mkdir -p ~/.cache/ms-playwright/ffmpeg-1011 && ln -sf /usr/bin/ffmpeg ~/.cache/ms-playwright/ffmpeg-1011/ffmpeg-linux && ls -la ~/.cache/ms-playwright/ffmpeg-1011/
       - name: Record story
         run: |
           python3 -m http.server 6006 -d packages/frontend/storybook-static >/tmp/http.log 2>&1 &
