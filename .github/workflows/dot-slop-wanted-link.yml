@@ -1,0 +1,90 @@
+name: Slop wanted-link verification
+on:
+  push:
+    branches: [dot-ci/slop-wanted-link-20261205]
+    paths: [.github/workflows/dot-slop-wanted-link.yml]
+permissions:
+  contents: read
+env:
+  TURBO_TELEMETRY_DISABLED: '1'
+  TURBO_CACHE: local:rw
+jobs:
+  evidence:
+    if: github.repository == 'dd12m54/slopdotcash' && github.ref == 'refs/heads/dot-ci/slop-wanted-link-20261205'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .nvmrc
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+        with:
+          run_install: false
+      - name: Confirm the source pin and prepare the browser fixture
+        run: |
+          git diff --exit-code 1b92426496eceab69b3a231014d721ab39620efd -- . ':!.dot-ci/wanted-code.patch' ':!.dot-ci/wanted-test.patch' ':!.dot-ci/wanted-capture.py' ':!.github/workflows/dot-slop-wanted-link.yml'
+          git apply --check .dot-ci/wanted-code.patch .dot-ci/wanted-test.patch
+          git apply .dot-ci/wanted-test.patch
+          python3 .dot-ci/wanted-capture.py
+      - name: Install locked dependencies and Chromium
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm rebuild esbuild workerd
+          pnpm run prepare
+          pnpm exec playwright install --with-deps --only-shell chromium
+      - name: Record the unpatched project page
+        run: pnpm --filter @repo/frontend run test:browser test/frontend-ui-public.browser.test.tsx -t 'shared wanted link before'
+      - name: Record the same link on the proposed revision
+        run: |
+          git apply .dot-ci/wanted-code.patch
+          pnpm --filter @repo/frontend run test:browser test/frontend-ui-public.browser.test.tsx -t 'shared wanted link after'
+      - name: Attach screenshots and videos
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: slop-wanted-link-browser-evidence
+          path: qa-evidence/*
+          retention-days: 3
+          if-no-files-found: error
+  verify:
+    if: github.repository == 'dd12m54/slopdotcash' && github.ref == 'refs/heads/dot-ci/slop-wanted-link-20261205'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      VITEST_MAX_WORKERS: '2'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Apply only the candidate source and regression
+        run: |
+          git diff --exit-code 1b92426496eceab69b3a231014d721ab39620efd -- . ':!.dot-ci/wanted-code.patch' ':!.dot-ci/wanted-test.patch' ':!.dot-ci/wanted-capture.py' ':!.github/workflows/dot-slop-wanted-link.yml'
+          git apply --check .dot-ci/wanted-code.patch .dot-ci/wanted-test.patch
+          git apply .dot-ci/wanted-code.patch .dot-ci/wanted-test.patch
+          git diff --check
+      - name: Set up the repository verification toolchain
+        uses: ./.github/actions/setup
+        with:
+          job: verify
+          verification: 'true'
+          cache-verification: 'false'
+          publication: 'false'
+          solana: 'true'
+      - name: Run the required full verification
+        run: |
+          set -eo pipefail
+          mkdir -p "$RUNNER_TEMP/dot-wanted-verify"
+          pnpm verify --continue --concurrency=3 --summarize --log-order=stream 2>&1 | tee "$RUNNER_TEMP/dot-wanted-verify/verify.log"
+      - name: Attach full verification output
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: slop-wanted-link-full-verification
+          path: ${{ runner.temp }}/dot-wanted-verify/verify.log
+          if-no-files-found: ignore
+          retention-days: 3
