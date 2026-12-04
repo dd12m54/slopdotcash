@@ -1,0 +1,125 @@
+name: slop331-video2
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_sha:
+        required: true
+        type: string
+      fix_sha:
+        required: true
+        type: string
+
+jobs:
+  record:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: before
+            sha: ${{ inputs.base_sha }}
+            expect: '$500 /mo'
+          - label: after
+            sha: ${{ inputs.fix_sha }}
+            expect: '$900 /mo'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.sha }}
+      - uses: ./.github/actions/setup
+        with:
+          job: slop331-video-${{ matrix.label }}
+          verification: "false"
+      - name: Patch story to funded cycle-cap scenario
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          fx = pathlib.Path("packages/frontend/src/screens/projects/fixtures.ts")
+          s = fx.read_text()
+          s += '''
+          export const cycleCapProject: ShownProject = { ...project, reward: { ...project.reward, cycleCaps: [{ cycleId: "2026-12", monthlyCapMinor: 900_000_000n }] } };
+
+          export const cycleCapFunded: PoolFunding = projectFunding({
+            project: cycleCapProject,
+            read: { status: "Current", vaults: [{ ...vault, freeBalance: 900_000_000n, totalGrossWithdrawn: 0n, monthStarts: [{ period: december, freeBalance: 900_000_000n, totalGrossWithdrawn: 0n, blockTime: Date.parse("2026-12-01T00:10:00.000Z") / 1000 }] }] },
+            networkPays: payingEverywhere,
+            nowMs: Date.parse("2026-12-10T12:00:00.000Z"),
+          });
+          '''
+          fx.write_text(s)
+          meta = pathlib.Path("packages/frontend/src/screens/projects/RewardSummary.meta.tsx")
+          m = meta.read_text()
+          m = m.replace("bountyProject, funded,", "bountyProject, cycleCapFunded, cycleCapProject, funded,")
+          m = m.replace("args: { project, funding: funded, promise: unpromised(funded), shareNotice: null },", "args: { project: cycleCapProject, funding: cycleCapFunded, promise: unpromised(cycleCapFunded), shareNotice: null },")
+          meta.write_text(m)
+          print("patched")
+          PY
+      - name: Build storybook
+        run: pnpm --filter @repo/frontend exec storybook build -o storybook-static
+      - name: Install Playwright chromium
+        run: |
+          mkdir -p /tmp/pw && cd /tmp/pw
+          npm init -y >/dev/null
+          npm install playwright@1.57.0
+          which google-chrome google-chrome-stable chromium chromium-browser || true
+      - name: Record story
+        run: |
+          python3 -m http.server 6006 -d packages/frontend/storybook-static >/tmp/http.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:6006/index.json >/dev/null && break; sleep 2; done
+          cat > /tmp/pw/record.mjs <<'JS'
+          import { chromium } from "playwright";
+          import fs from "node:fs";
+          const [label, expectText] = process.argv.slice(2);
+          const index = JSON.parse(fs.readFileSync("packages/frontend/storybook-static/index.json", "utf8"));
+          const entries = Object.values(index.entries ?? index.stories ?? {});
+          const story = entries.find((e) => /RewardSummary/u.test(e.title ?? "") && (e.name === "Default" || /--default$/u.test(e.id)));
+          if (!story) { console.error("story not found", entries.map((e) => e.id).slice(0, 30)); process.exit(2); }
+          console.log("story", story.id);
+          const browser = await chromium.launch({ channel: "chrome" }).catch(() => chromium.launch());
+          const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, recordVideo: { dir: "/tmp/out/raw-" + label, size: { width: 1280, height: 720 } } });
+          const page = await context.newPage();
+          await page.goto(`http://127.0.0.1:6006/iframe.html?id=${story.id}&viewMode=story`, { waitUntil: "networkidle", timeout: 120000 });
+          await page.waitForFunction(() => document.body.innerText.includes("/mo"), null, { timeout: 60000 });
+          await page.waitForTimeout(1500);
+          const text = await page.evaluate(() => document.body.innerText);
+          console.log("page text:", text.replace(/\s+/gu, " ").slice(0, 300));
+          if (!text.includes(expectText)) { console.error(`expected "${expectText}" not shown`); process.exit(3); }
+          fs.mkdirSync("/tmp/out", { recursive: true });
+          await page.screenshot({ path: `/tmp/out/${label}.png` });
+          await page.waitForTimeout(3500);
+          await context.close();
+          await browser.close();
+          JS
+          node /tmp/pw/record.mjs "${{ matrix.label }}" "${{ matrix.expect }}"
+          webm=$(ls /tmp/out/raw-${{ matrix.label }}/*.webm | head -n 1)
+          ffmpeg -y -loglevel error -i "$webm" -c:v libx264 -pix_fmt yuv420p -movflags +faststart "/tmp/out/${{ matrix.label }}.mp4"
+          ls -la /tmp/out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: slop331-${{ matrix.label }}
+          path: |
+            /tmp/out/${{ matrix.label }}.mp4
+            /tmp/out/${{ matrix.label }}.png
+
+  release:
+    needs: record
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: /tmp/artifacts
+      - name: Upload videos as release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          find /tmp/artifacts -type f | sort
+          TAG="slop331-video-${{ github.run_id }}"
+          gh release create "$TAG" /tmp/artifacts/slop331-before/before.mp4 /tmp/artifacts/slop331-after/after.mp4 /tmp/artifacts/slop331-before/before.png /tmp/artifacts/slop331-after/after.png --repo "${{ github.repository }}" --prerelease \
+            --title "slop-331 before/after video (run ${{ github.run_id }})" \
+            --notes "RewardSummary story with a funded December cycleCap of \$900 over a \$500 default cap. Before (develop ${{ inputs.base_sha }}) shows \$500 /mo; after (${{ inputs.fix_sha }}) shows \$900 /mo. Scratch evidence; delete after use."
