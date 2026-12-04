@@ -96,7 +96,10 @@ The spec format, naming rules and everything the tools accept are in
   background task—proceeding directly without asking—and include Studio's
   review link in chat (`<studioUrl>&view=prototypes` whenever prototypes exist
   or changed, plus the app's `Local: http://…` URL when running,
-  http://localhost:5173 unless taken). For a phone, a scaffolded project's
+  http://localhost:5173 unless taken). Slop's root CLI does not provide
+  `device`; `pnpm cli --help` lists the available commands. For Slop's automated
+  Chromium tests, see the [application README](apps/app/README.md).
+  In a separate project scaffolded from Vibestack, that project's
   `pnpm cli device` prints the app's address and a QR code for the same
   Wi-Fi, runs `adb reverse` for each attached Android device, and regenerates
   `gen/` when a spec is saved (`--https` serves it from a self-signed
