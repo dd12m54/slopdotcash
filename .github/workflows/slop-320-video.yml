@@ -52,6 +52,8 @@ jobs:
 
       - name: Convert to MP4
         run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
           for name in slop-320-before slop-320-after; do
             ffmpeg -y -i "videos-raw/$name.webm" -c:v libx264 -pix_fmt yuv420p -movflags +faststart "$name.mp4"
           done
