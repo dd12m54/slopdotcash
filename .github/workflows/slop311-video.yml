@@ -11,7 +11,6 @@ jobs:
     permissions:
       contents: write
     env:
-      SLOP311_VIDEO_DIR: ${{ runner.temp }}/slop311-videos
       TURBO_TELEMETRY_DISABLED: "1"
       ALCHEMY_FAST_DISTILLED: "1"
     steps:
@@ -22,8 +21,12 @@ jobs:
       - name: Record the Inbox acknowledge flow
         continue-on-error: true
         working-directory: packages/frontend
+        env:
+          SLOP311_VIDEO_DIR: ${{ runner.temp }}/slop311-videos
         run: pnpm vitest run --project browser test/frontend-ui-security.browser.test.tsx -t "slop-311 video"
       - name: Convert recordings to MP4
+        env:
+          SLOP311_VIDEO_DIR: ${{ runner.temp }}/slop311-videos
         run: |
           ls -la "$SLOP311_VIDEO_DIR"
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
