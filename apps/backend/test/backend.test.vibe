@@ -1006,6 +1006,8 @@ layer(feeStarted("backend-catchup5-fee"), { excludeTestServices: true, timeout: 
       const burn = "0x000000000000000000000000000000000000dEaD"
       assert.deepStrictEqual(slopOption("2000000", stored, "2026-11-19T00:00:00.000Z"), { amount: "300000000000000000000", minimumAccepted: "250000000000000000000", keptTo: burn })
       assert.deepStrictEqual(slopOption("2000000", stored, "2026-11-21T00:00:00.000Z"), { amount: "300000000000000000000", minimumAccepted: "300000000000000000000", keptTo: burn })
+      assert.deepStrictEqual(slopOption("2000000", stored, "2026-11-20T11:59:59.999Z"), { amount: "300000000000000000000", minimumAccepted: "250000000000000000000", keptTo: burn })
+      assert.deepStrictEqual(slopOption("2000000", stored, "2026-11-20T12:00:00.000Z"), { amount: "300000000000000000000", minimumAccepted: "300000000000000000000", keptTo: burn })
       assert.deepStrictEqual(slopOption("2000000", stored, "2026-11-17T11:59:59.999Z"), null)
       const defaultOptions = submissionFeeOptions("2000000", stored, "2026-11-19T00:00:00.000Z")
       assert.deepStrictEqual(defaultOptions.map((option) => [option.network, option.symbol, option.chainId]), [
