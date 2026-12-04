@@ -1,0 +1,40 @@
+name: slop311-video
+
+on:
+  push:
+    branches: ['slot/slop-311-video-*']
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write
+    env:
+      SLOP311_VIDEO_DIR: ${{ runner.temp }}/slop311-videos
+      TURBO_TELEMETRY_DISABLED: "1"
+      ALCHEMY_FAST_DISTILLED: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+        with:
+          job: verify
+      - name: Record the Inbox acknowledge flow
+        continue-on-error: true
+        working-directory: packages/frontend
+        run: pnpm vitest run --project browser test/frontend-ui-security.browser.test.tsx -t "slop-311 video"
+      - name: Convert recordings to MP4
+        run: |
+          ls -la "$SLOP311_VIDEO_DIR"
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          mkdir -p mp4
+          LABEL="${GITHUB_REF_NAME##*-}"
+          i=0
+          for f in "$SLOP311_VIDEO_DIR"/*.webm; do i=$((i+1)); ffmpeg -y -i "$f" -c:v libx264 -pix_fmt yuv420p -movflags +faststart "mp4/slop311-inbox-acknowledge-$LABEL-$i.mp4"; done
+          ls -la mp4
+      - name: Upload MP4 as a release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="slop311-video-${{ github.run_id }}"
+          gh release create "$TAG" mp4/*.mp4 --prerelease --title "slop-311 inbox acknowledge video (${{ github.ref_name }})" --notes "Before/after evidence recording for slop-311. Branch ${{ github.ref_name }}, commit ${{ github.sha }}."

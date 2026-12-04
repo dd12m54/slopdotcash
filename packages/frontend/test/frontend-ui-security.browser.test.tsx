@@ -774,3 +774,40 @@ describe("A recipient disputes their own current Points record", () => {
     await at(`/inbox?pointsDispute=${encodeURIComponent(appealKey)}`);
   });
 });
+
+// spec/operations/notifications.md, "Story: Read, acknowledge and escalate private case notices"
+describe("slop-311 video", () => {
+  it("slop-311 video: the reporter acknowledges a claimed case notice from the Inbox", async () => {
+    await site.allow(...expectedFailures);
+    const caseId = "sc_slop311_video_1";
+    const now = new Date().toISOString();
+    await site.sql(
+      "INSERT INTO security_cases(id,project_id,advisory_repository,advisory_ghsa,reporter_github_id,reporter_github_login,submission_state,receipt_state,remediation_state,award_state,payment_state,disclosure_state,recognition,appeal_state,revision,created_at,updated_at) VALUES(?,?,?,?,?,?,'claimed','received','not-started','not-applicable','not-applicable','embargoed','private','none',1,?,?)",
+      caseId,
+      vaultKit,
+      repositoryOf(vaultKit),
+      "GHSA-slop-3110-vid0",
+      String(users.rae.id),
+      users.rae.login,
+      now,
+      now,
+    );
+    await site.sql(
+      "INSERT INTO notifications(event_key,recipient_github_id,kind,subject,detail,action_path,source_at,created_at) VALUES(?,?,'security_case',?,?,?,?)",
+      `security-case:${caseId}:1`,
+      String(users.rae.id),
+      caseId,
+      "A private case notice needs your acknowledgment.",
+      `/inbox?view=reports&case=${caseId}`,
+      now,
+      now,
+    );
+    await signIn(users.rae.login, "/inbox");
+    await shown(named("heading", "Inbox", { level: 1 })).toMatchObject({ visible: true });
+    await shown(named("button", "Acknowledge:", { exact: false })).toMatchObject({ visible: true });
+    await site.click(named("button", "Acknowledge:", { exact: false }));
+    await shown({ text: "Notice acknowledged", exact: true }).toMatchObject({ visible: true });
+    await shown(named("img", "Acknowledged")).toMatchObject({ visible: true });
+    await shown(named("button", "Acknowledge:", { exact: false })).toMatchObject({ count: 0 });
+  });
+});
