@@ -22,6 +22,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
       - name: Record one variant
         env:
           GH_TOKEN: ${{ github.token }}
