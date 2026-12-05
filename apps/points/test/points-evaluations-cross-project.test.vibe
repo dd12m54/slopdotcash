@@ -58,7 +58,7 @@ effect function manifest(projectId: string, id: string, contentSha256: string) {
   }
 }
 
-effect function input(projectId: string, name: string, id: string, contentSha256: string): ManifestInput {
+effect function input(projectId: string, name: string, id: string, contentSha256: string) {
   return { path: `evaluations/${projectId}/${name}`, text: JSON.stringify(try manifest(projectId, id, contentSha256)) }
 }
 
@@ -70,11 +70,12 @@ effect function outcome(inputs: ReadonlyArray<ManifestInput>) {
 
 it.live(`Award one external source once across projects (spec/points/evaluations.md, "Identity, source, work, content and reviewer-per-PR are each awarded once")`, () => effect {
   const optedIn = (projectId: string) => JSON.stringify({ id: projectId, reward: { externalEvaluations: { enabled: true } } })
+  provide webCrypto {
   const layers = snapshotRegistry([
     { projectId: "alpha", active: true, revision: 1, manifest: optedIn("alpha"), manifestSha256: try sha256Hex(optedIn("alpha")), updatedAt: "2026-10-01T00:00:00.000Z" },
     { projectId: "beta", active: true, revision: 1, manifest: optedIn("beta"), manifestSha256: try sha256Hex(optedIn("beta")), updatedAt: "2026-10-01T00:00:00.000Z" },
   ])
-  provide layers, webCrypto {
+  provide layers {
     const alpha = try input("alpha", "award-alpha.json", "award_alpha", "a".repeat(64))
     const alphaCopy = try input("alpha", "award-alpha-copy.json", "award_alpha_copy", "b".repeat(64))
     const beta = try input("beta", "award-beta.json", "award_beta", "c".repeat(64))
@@ -82,5 +83,6 @@ it.live(`Award one external source once across projects (spec/points/evaluations
     const sameProject = try outcome([alpha, alphaCopy])
     const crossProject = try outcome([alpha, beta])
     try same({ baseline, sameProject, crossProject }, { baseline: "admitted", sameProject: repeated, crossProject: repeated })
+  }
   }
 })
