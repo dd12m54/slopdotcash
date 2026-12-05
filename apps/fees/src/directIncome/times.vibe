@@ -15,11 +15,12 @@ function observed(transfer: Transfer, seconds: number): TimedReceipt {
 }
 
 effect function solanaReceiptTime(transfer: Transfer) {
-  if (!isSignature(transfer.transaction)) return unauthenticated(transfer)
+  const signature = transfer.transaction
+  if (!isSignature(signature)) return unauthenticated(transfer)
   const rpc = try Effect.serviceOption(SolanaRpc)
   if (Option.isNone(rpc)) return unauthenticated(transfer)
   const read = effect {
-    const [status] = try rpc.value.signatureStatuses([transfer.transaction])
+    const [status] = try rpc.value.signatureStatuses([signature])
     if (status === undefined || status.err || status.confirmationStatus !== "finalized" || status.slot !== transfer.height) return unauthenticated(transfer)
     const seconds = try rpc.value.blockTime(status.slot)
     if (seconds === undefined || seconds <= 0) return unauthenticated(transfer)
