@@ -213,6 +213,9 @@ layer(Layer.merge(Backend, webCrypto), { excludeTestServices: true, timeout: "18
     const changed = try stored(id)
     const changedReward = rewardOf(changed.manifest)
     const keptCaps = (changedReward.cycleCaps ?? []) as ReadonlyArray<Record<string, unknown>>
+    const nowDate = new Date(try Clock.currentTimeMillis)
+    const startedMonths: string[] = []
+    for (let month = "2026-11"; month <= nowDate.toISOString().slice(0, 7); month = nextMonthStart(Date.parse(`${month}-01T00:00:00.000Z`)).slice(0, 7)) startedMonths.push(month)
     const removed = try revise(steward, id, { manifest: { ...changed.manifest, reward: withoutHonor(changedReward) }, expectedRevision: 2 })
     const unpromised = try stored(id)
     world.access.permission = "read"
@@ -224,6 +227,9 @@ layer(Layer.merge(Backend, webCrypto), { excludeTestServices: true, timeout: "18
     const historical = try revise(steward, id, { manifest: { ...current.manifest, reward: { ...rewardOf(current.manifest), cycleCaps: keptCaps.map((cap) => ({ ...cap, monthlyCapMinor: "500000000" })) } }, expectedRevision: 4 })
     const restarted = try revise(steward, id, { manifest: { ...current.manifest, reward: { ...withoutHonor(rewardOf(current.manifest)), rewardStartAt: "2026-12-01T00:00:00.000Z" } }, expectedRevision: 4 })
     const unchanged = try stored(id)
+    const raisedAgain = try revise(steward, id, { manifest: { ...current.manifest, reward: { ...rewardOf(current.manifest), monthlyCapMinor: "3000000000", monthlyCapDisplay: "$3,000" } }, expectedRevision: 4 })
+    const afterSecond = try stored(id)
+    const secondCaps = (rewardOf(afterSecond.manifest).cycleCaps ?? []) as ReadonlyArray<Record<string, unknown>>
     const first = try revisionManifest(id, 1)
     const second = try revisionManifest(id, 2)
     try same({
@@ -231,7 +237,7 @@ layer(Layer.merge(Backend, webCrypto), { excludeTestServices: true, timeout: "18
       refusedZero: honorRefusal(refusedZero),
       beforeCreation,
       created: [created.status, promised.revision, rewardOf(promised.manifest).honorSystem, rewardOf(promised.manifest).paymentMode, rewardOf(promised.manifest).committedMinor],
-      raised: [raised.status, field(field(raised.body, "changes"), "financial"), changed.revision, changedReward.honorSystem, changedReward.monthlyCapMinor, changedReward.paymentMode, changedReward.committedMinor, keptCaps.length > 0, keptCaps[0]?.monthlyCapMinor],
+      raised: [raised.status, field(field(raised.body, "changes"), "financial"), changed.revision, changedReward.honorSystem, changedReward.monthlyCapMinor, changedReward.paymentMode, changedReward.committedMinor, keptCaps.map((cap) => [cap.cycleId, cap.monthlyCapMinor])],
       removed: [removed.status, unpromised.revision, Object.hasOwn(rewardOf(unpromised.manifest), "honorSystem"), rewardOf(unpromised.manifest).monthlyCapMinor],
       denied: outcome(denied),
       republished: [republished.status, current.revision, rewardOf(current.manifest).honorSystem],
@@ -239,6 +245,7 @@ layer(Layer.merge(Backend, webCrypto), { excludeTestServices: true, timeout: "18
       historical: outcome(historical),
       restarted: outcome(restarted),
       unchanged: [unchanged.revision, unchanged.sha256 === current.sha256],
+      raisedAgain: [raisedAgain.status, afterSecond.revision, rewardOf(afterSecond.manifest).monthlyCapMinor, secondCaps.map((cap) => [cap.cycleId, cap.monthlyCapMinor])],
       history: [rewardOf(first).honorSystem, rewardOf(second).honorSystem, rewardOf(second).monthlyCapMinor],
       unexpected: world.net.unexpected,
       outboundErrors: area.outboundErrors,
@@ -247,7 +254,7 @@ layer(Layer.merge(Backend, webCrypto), { excludeTestServices: true, timeout: "18
       refusedZero: [422, "invalid_manifest", true],
       beforeCreation: [{ projects: 0 }],
       created: [201, 1, true, "disabled", "0"],
-      raised: [200, ["reward"], 2, true, "2000000000", "disabled", "0", true, "1000000000"],
+      raised: [200, ["reward"], 2, true, "2000000000", "disabled", "0", startedMonths.map((month) => [month, "1000000000"])],
       removed: [200, 3, false, "2000000000"],
       denied: [403, "authority_required"],
       republished: [200, 4, true],
@@ -255,6 +262,7 @@ layer(Layer.merge(Backend, webCrypto), { excludeTestServices: true, timeout: "18
       historical: [422, "financial_change_restricted"],
       restarted: [422, "financial_change_restricted"],
       unchanged: [4, true],
+      raisedAgain: [200, 5, "3000000000", startedMonths.map((month) => [month, "1000000000"])],
       history: [true, true, "2000000000"],
       unexpected: [],
       outboundErrors: [],
