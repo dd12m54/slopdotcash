@@ -1,0 +1,67 @@
+name: Slop wanted link gated verification
+on:
+  push:
+    branches: [dot-ci/slop-wanted-link-gated]
+    paths: [.github/workflows/dot-slop-wanted-link-gated.yml]
+permissions:
+  contents: read
+env:
+  TURBO_TELEMETRY_DISABLED: '1'
+  TURBO_CACHE: local:rw
+  VITEST_MAX_WORKERS: '2'
+jobs:
+  quick:
+    if: github.repository == 'dd12m54/slopdotcash' && github.ref == 'refs/heads/dot-ci/slop-wanted-link-gated'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ef24fc9ce86f5638f399f7258d8f61c1abda5607
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .nvmrc
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+        with:
+          run_install: false
+      - name: Install pinned dependencies and generate types
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm rebuild esbuild workerd
+          pnpm run prepare
+      - name: Lint the three changed files
+        run: pnpm exec eslint packages/frontend/src/platform/hashScroll.ts packages/frontend/src/screens/projects/ProjectWork.tsx packages/frontend/test/frontend-ui-public.browser.test.tsx
+      - name: Install Chromium
+        run: pnpm exec playwright install --with-deps --only-shell chromium
+      - name: Confirm the wanted link in the actual app
+        run: pnpm --filter @repo/frontend run test:browser test/frontend-ui-public.browser.test.tsx -t 'opens a shared wanted item link even when its item is past the first ten'
+  verify:
+    needs: quick
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ef24fc9ce86f5638f399f7258d8f61c1abda5607
+          persist-credentials: false
+      - name: Set up repository verification tools
+        uses: ./.github/actions/setup
+        with:
+          job: verify
+          verification: 'true'
+          cache-verification: 'false'
+          publication: 'false'
+          solana: 'true'
+      - name: Run required full verification
+        run: |
+          set -eo pipefail
+          pnpm verify --continue --concurrency=3 --summarize --log-order=stream 2>&1 | tee "$RUNNER_TEMP/slop-wanted-link-verify.log"
+      - name: Save verification log
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: slop-wanted-link-gated-full-log
+          path: ${{ runner.temp }}/slop-wanted-link-verify.log
+          retention-days: 3
+          if-no-files-found: error
