@@ -321,4 +321,28 @@ layer(Started, { excludeTestServices: true, timeout: "120 seconds" })((it) => {
       ])
     }
   })
+  it.effect('slop-403 probe: overlapping EVM deposit pages record each deposit once and never rewind the cursor (spec/settlement/vaultDeposits.md, "A run reads pages up to the finalized block and stores each page with its cursor")', () => effect {
+    const world = try World
+    provide world.base {
+      const probeKey = { projectId: "probe403", network: "base-mainnet", chain: "base", vault: VAULT } satisfies DepositKey
+      const first = { transactionId: word(777), eventIndex: 0, depositor: FUNDER, amount: 5n, blockNumber: 55n, blockTime: START + 55 * 60 }
+      const second = { transactionId: word(777), eventIndex: 1, depositor: FUNDER, amount: 6n, blockNumber: 56n, blockTime: START + 56 * 60 }
+      const runA = try openEvmDeposits(probeKey, { purpose: "OrdinaryVault", origin: ORIGIN, pageBlocks: 10 })
+      const runB = try openEvmDeposits(probeKey, { purpose: "OrdinaryVault", origin: ORIGIN, pageBlocks: 10 })
+      try runA.observe(60)
+      try runB.observe(60)
+      try runA.send({ type: "startPage", slot: 1 }, "payments-worker", [])
+      try runB.send({ type: "startPage", slot: 1 }, "payments-worker", [])
+      try runA.send({ type: "completePage", slot: 1 }, "payments-worker", [first, second])
+      try same([try storedEvmCursor(probeKey), (try recordedOf("probe403")).length], [59, 2])
+      try runB.send({ type: "completePage", slot: 1 }, "payments-worker", [first, second])
+      try same([try storedEvmCursor(probeKey), (try recordedOf("probe403")).length], [59, 2])
+      const runC = try openEvmDeposits(probeKey, { purpose: "OrdinaryVault", origin: ORIGIN, pageBlocks: 10 })
+      try runC.observe(70)
+      try runC.send({ type: "startPage", slot: 1 }, "payments-worker", [])
+      const refused = try exit(runC.send({ type: "completePage", slot: 1 }, "payments-worker", [{ ...first, transactionId: word(778) }]))
+      try same([Exit.isFailure(refused), try storedEvmCursor(probeKey), (try recordedOf("probe403")).length], [true, 59, 2])
+    }
+  })
+
 })
