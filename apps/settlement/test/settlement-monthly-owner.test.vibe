@@ -33,8 +33,8 @@ interface Answer {
 const context: ExecutionContext = { waitUntil: () => undefined }
 const served = new Set(["base-sepolia"])
 const vaultDigits: Readonly<Record<string, string>> = { alpha: "1", bravo: "2", charlie: "3", delta: "4", echo: "7", foxtrot: "8", golf: "5", hotel: "a", india: "b", juliet: "c", november: "d", oscar: "e", papa: "f", quebec: "6" }
-const userStewarded = new Set(["golf", "quebec"])
-const listers: ReadonlyMap<string, string> = new Map([["oscar", "88"], ["quebec", "88"]])
+const userStewarded = new Set(["golf", "tango"])
+const listers: ReadonlyMap<string, string> = new Map([["oscar", "88"], ["tango", "88"]])
 const restricted = new Set<string>()
 const asset = `0x${"6".repeat(40)}`
 const steward = "77"
@@ -300,15 +300,15 @@ layer(Layer.merge(Started, webCrypto), { excludeTestServices: true, timeout: "30
   it.effect(`A cut needs a public reason, is listed publicly, closes 24 hours before the cutoff and delays finalization by 24 hours (spec/settlement/monthly.md, "A change below the proposed amount is a public cut with a reason and one Inbox notice"; spec/settlement/monthly.md, "The public cut list is exactly each contributor's latest change when that change is a cut"; spec/settlement/monthly.md, "A month with a cut freezes no earlier than 24 hours after the latest cut, unless its pledge freezes it at the cutoff")`, () => effect {
     const { env } = try Journey
     clock.set(Date.parse("2026-12-02T12:00:00.000Z"))
-    try proposed(env, "foxtrot")
-    const short = try ask(env, "/foxtrot/monthly/2026-11/allocations", { as: steward, json: { githubUserId: "101", grossBase: "450000000", expectedSequence: 0, reason: "too short" } })
-    const cut = try ask(env, "/foxtrot/monthly/2026-11/allocations", { as: steward, json: { githubUserId: "101", grossBase: "450000000", expectedSequence: 0, reason: "  Half of the reviewed work was reverted upstream.  " } })
-    const publicList = try ask(env, "/foxtrot/monthly/2026-11/cuts")
-    const early = try ask(env, "/foxtrot/monthly/2026-11/finalize", { as: steward, json: { expectedSequence: 1 } })
+    try proposed(env, "sierra")
+    const short = try ask(env, "/sierra/monthly/2026-11/allocations", { as: steward, json: { githubUserId: "101", grossBase: "450000000", expectedSequence: 0, reason: "too short" } })
+    const cut = try ask(env, "/sierra/monthly/2026-11/allocations", { as: steward, json: { githubUserId: "101", grossBase: "450000000", expectedSequence: 0, reason: "  Half of the reviewed work was reverted upstream.  " } })
+    const publicList = try ask(env, "/sierra/monthly/2026-11/cuts")
+    const early = try ask(env, "/sierra/monthly/2026-11/finalize", { as: steward, json: { expectedSequence: 1 } })
     clock.set(Date.parse("2026-12-03T01:00:00.000Z"))
-    const late = try ask(env, "/foxtrot/monthly/2026-11/allocations", { as: steward, json: { githubUserId: "102", grossBase: "350000000", expectedSequence: 1, reason: "Duplicate pull request credited twice this month." } })
+    const late = try ask(env, "/sierra/monthly/2026-11/allocations", { as: steward, json: { githubUserId: "102", grossBase: "350000000", expectedSequence: 1, reason: "Duplicate pull request credited twice this month." } })
     clock.set(Date.parse("2026-12-03T12:00:00.000Z"))
-    const finalized = try ask(env, "/foxtrot/monthly/2026-11/finalize", { as: steward, json: { expectedSequence: 1 } })
+    const finalized = try ask(env, "/sierra/monthly/2026-11/finalize", { as: steward, json: { expectedSequence: 1 } })
     const notices = try count(env, "SELECT count(*) AS n FROM notifications WHERE event_key = 'monthly-cut:foxtrot:2026-11:1' AND recipient_github_id = '101'")
     const runs = try count(env, "SELECT count(*) AS n FROM monthly_payment_runs WHERE project_id = 'foxtrot' AND trigger = 'owner' AND actor_id = '77'")
     try same({
@@ -355,15 +355,15 @@ layer(Layer.merge(Started, webCrypto), { excludeTestServices: true, timeout: "30
     try same({ finalized: finalized.status, unknownFree: waitingOf(unknownFree), noticesAfterUnknownFree, first: waitingOf(first), second: waitingOf(second), staleHead: waitingOf(staleHead), stale: waitingOf(stale), funded: funded.created.includes("charlie/2026-11"), notices, obligations }, {
       finalized: 200, unknownFree: ["underfunded"], noticesAfterUnknownFree: 1, first: ["underfunded"], second: ["underfunded"], staleHead: ["stale-funding"], stale: ["stale-funding"], funded: true, notices: 1, obligations: 3,
     })
-    for (const projectId of ["oscar", "papa", "quebec", "whiskey"]) {
+    for (const projectId of ["oscar", "uniform", "tango", "whiskey"]) {
       try proposed(env, projectId)
       try ask(env, `/${projectId}/monthly/2026-11/finalize`, { as: steward, json: { expectedSequence: 0 } })
     }
     try snapshot(env, "oscar", "1000000000", "2026-12-02T11:55:00.000Z", "300000000")
     try pledge(env, "oscar", "2026-12", "300000000")
-    try snapshot(env, "papa", "1000000000", "2026-12-02T11:55:00.000Z", "1000000000")
-    try pledge(env, "papa", "2026-11", "1000000000")
-    try snapshot(env, "quebec", "500000000", "2026-12-02T11:55:00.000Z")
+    try snapshot(env, "uniform", "1000000000", "2026-12-02T11:55:00.000Z", "1000000000")
+    try pledge(env, "uniform", "2026-11", "1000000000")
+    try snapshot(env, "tango", "500000000", "2026-12-02T11:55:00.000Z")
     try snapshot(env, "whiskey", "2000000000", "2026-12-02T11:55:00.000Z", "300000000")
     try pledge(env, "whiskey", "2026-12", "200000000")
     const pledged = try coordinate(env)
@@ -374,14 +374,14 @@ layer(Layer.merge(Started, webCrypto), { excludeTestServices: true, timeout: "30
     const quebecSteward = try count(env, audience, "monthly-underfunded:quebec:2026-11", steward)
     const quebecLister = try count(env, audience, "monthly-underfunded:quebec:2026-11", "88")
     try same({
-      waiting: pledged.waiting.filter((entry) => ["oscar/2026-11", "papa/2026-11", "quebec/2026-11"].includes(entry.key)),
-      created: pledged.created.filter((key) => ["oscar/2026-11", "papa/2026-11", "quebec/2026-11", "whiskey/2026-11"].includes(key)),
+      waiting: pledged.waiting.filter((entry) => ["oscar/2026-11", "uniform/2026-11", "tango/2026-11"].includes(entry.key)),
+      created: pledged.created.filter((key) => ["oscar/2026-11", "uniform/2026-11", "tango/2026-11", "whiskey/2026-11"].includes(key)),
       oscarLister, oscarSteward, quebecSteward, quebecLister,
       refused: pledged.failures.filter((entry) => entry.key === "whiskey/2026-11"),
       whiskeyObligations,
     }, {
-      waiting: [{ key: "oscar/2026-11", reason: "underfunded" }, { key: "quebec/2026-11", reason: "underfunded" }],
-      created: ["papa/2026-11"],
+      waiting: [{ key: "oscar/2026-11", reason: "underfunded" }, { key: "tango/2026-11", reason: "underfunded" }],
+      created: ["uniform/2026-11"],
       oscarLister: 1, oscarSteward: 0, quebecSteward: 1, quebecLister: 0,
       refused: [{ key: "whiskey/2026-11", reason: "RowMismatch" }],
       whiskeyObligations: 0,
@@ -404,6 +404,38 @@ layer(Layer.merge(Started, webCrypto), { excludeTestServices: true, timeout: "30
     try same({ finalized: finalized.status, created: report.created.includes("delta/2026-11"), excluded, obligations, snapshotKept, states }, {
       finalized: 200, created: true, excluded: 1, obligations: 2, snapshotKept: 3,
       states: [["101", "awaiting-reservation"], ["102", "excluded"], ["77", "awaiting-reservation"]],
+    })
+  })
+
+  it.effect('Excluded ban amounts do not delay the others when the vault covers only the payable total, and a reinstated account is payable again (spec/settlement/monthly.md, "Fresh finalized free funds must cover this month and every earlier unreserved obligation"; spec/settlement/monthly.md, "Obligations follow the frozen shares exactly, excluding only banned accounts")', () => effect {
+    const { env } = try Journey
+    clock.set(Date.parse("2026-12-02T12:00:00.000Z"))
+    try proposed(env, "sierra")
+    const baselineFinal = try ask(env, "/sierra/monthly/2026-11/finalize", { as: steward, json: { expectedSequence: 0 } })
+    try snapshot(env, "sierra", "1000000000", "2026-12-02T11:55:00.000Z")
+    const baselineReport = try coordinate(env)
+    const baselineObligations = try count(env, "SELECT count(*) AS n FROM monthly_payment_obligations WHERE project_id = 'foxtrot'")
+    try proposed(env, "tango")
+    const final = try ask(env, "/tango/monthly/2026-11/finalize", { as: steward, json: { expectedSequence: 0 } })
+    try banAccount(env, "tango", "102")
+    try snapshot(env, "tango", "600000000", "2026-12-02T11:55:00.000Z")
+    const report = try coordinate(env)
+    const excluded = try count(env, "SELECT count(*) AS n FROM monthly_payment_exclusions WHERE project_id = 'tango' AND github_user_id = '102' AND enforcement_id = 'enf_tango_moderator'")
+    const obligations = try count(env, "SELECT count(*) AS n FROM monthly_payment_obligations WHERE project_id = 'tango'")
+    const payableGross = try count(env, "SELECT coalesce(sum(cast(gross_base AS INTEGER)), 0) AS n FROM monthly_payment_obligations WHERE project_id = 'tango'")
+    const snapshotKept = try count(env, "SELECT count(*) AS n FROM monthly_reward_base_rows WHERE project_id = 'tango'")
+    try proposed(env, "uniform")
+    const uniformFinal = try ask(env, "/uniform/monthly/2026-11/finalize", { as: steward, json: { expectedSequence: 0 } })
+    try banAccount(env, "uniform", "102")
+    const uniformSha = views.get("uniform")?.manifestSha256 ?? ""
+    try seed(env, "INSERT INTO project_enforcements (id, project_id, sequence, action, state_after, appeal_after, reason, evidence_reference, repository_github_id, repository_keys, actor_github_id, actor_github_login, system_issuer, actor_role, decision_source, before_revision, before_manifest_sha256, after_revision, after_manifest_sha256, result, created_at) VALUES (?, ?, 3, 'reinstate_accounts', 'banned', 'granted', 'appeal upheld', 'scan-1', '9001', '[\"github:9001\"]', '8', 'moderator2', NULL, 'project-moderator', 'admin-panel', 1, ?, NULL, NULL, 'no_revision_needed', '2026-12-02T00:02:00.000Z')", "enf_uniform_reinstate", "uniform", uniformSha)
+    try seed(env, "INSERT INTO project_account_reinstatements (enforcement_id, ban_enforcement_id, github_id) VALUES (?, ?, ?)", "enf_uniform_reinstate", "enf_uniform_moderator", "102")
+    try snapshot(env, "uniform", "1000000000", "2026-12-02T11:55:00.000Z")
+    const uniformReport = try coordinate(env)
+    const uniformExcluded = try count(env, "SELECT count(*) AS n FROM monthly_payment_exclusions WHERE project_id = 'uniform'")
+    const uniformObligations = try count(env, "SELECT count(*) AS n FROM monthly_payment_obligations WHERE project_id = 'uniform' AND github_user_id = '102'")
+    try same({ baselineFinal: baselineFinal.status, baselineCreated: baselineReport.created.includes("sierra/2026-11"), baselineObligations, final: final.status, created: report.created.includes("tango/2026-11"), excluded, obligations, payableGross, snapshotKept, uniformFinal: uniformFinal.status, uniformCreated: uniformReport.created.includes("uniform/2026-11"), uniformExcluded, uniformObligations }, {
+      baselineFinal: 200, baselineCreated: true, baselineObligations: 3, final: 200, created: true, excluded: 1, obligations: 2, payableGross: 600000000, snapshotKept: 3, uniformFinal: 200, uniformCreated: true, uniformExcluded: 0, uniformObligations: 1,
     })
   })
 
