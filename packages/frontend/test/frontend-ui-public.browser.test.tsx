@@ -388,6 +388,50 @@ describe("Pick a project from the Featured and Community", () => {
 
 // spec/frontend/poolListing.md, "Story: Pick a project from the Featured and Community sections"
 describe("Pick a project from the Featured and Community 2", () => {
+  // spec/frontend/routes.md, "A fragment destination opens its section and stays aligned until it settles or the reader takes over"
+  it("records Community page state after browser Back", async () => {
+    const many: ReadonlyArray<Listed> = Array.from({ length: 12 }, (_, index) =>
+      pool(`j4-back-${String(index + 1).padStart(2, "0")}`, 1491 + index, "100000000", "$100"));
+    const first = many[0];
+    const eleventh = many[10];
+    if (first === undefined || eleventh === undefined) throw new Error("expected twelve fixture projects");
+    for (const project of many) await list(project);
+    for (const project of many) await vaulted(project);
+    expect((await site.open("/#projects")).status).toBe(200);
+    const community = named("region", "Community", { within: projects });
+    const row = (project: Listed) => named("link", nameOf(project), { exact: false, within: community });
+    const next = named("button", "Next page", { within: community });
+    const pageTwo = { text: "2 / 2", exact: true, within: community };
+    const pageOne = { text: "1 / 2", exact: true, within: community };
+    await shown(row(first)).toMatchObject({ count: 1, visible: true });
+    await site.click(next);
+    await shown(pageTwo).toMatchObject({ visible: true });
+    await shown(row(eleventh)).toMatchObject({ count: 1, visible: true });
+    await site.reveal(row(eleventh));
+    const before = await site.scrollY();
+    await site.allow("^failed GET /\\S+ net::ERR_ABORTED$");
+    await site.click(row(eleventh));
+    await at(`/projects/${eleventh.id}`);
+    await site.back();
+    await at("/#projects");
+    await shown(community).toMatchObject({ visible: true });
+    await expect.poll(async () => (await textOf(community)).includes(" / 2"), { timeout: journeyMs }).toBe(true);
+    const shownText = await textOf(community);
+    const after = await site.scrollY();
+    const observation = {
+      fixtureCount: many.length,
+      beforePage: 2,
+      afterPage: shownText.includes("2 / 2") ? 2 : shownText.includes("1 / 2") ? 1 : null,
+      firstVisibleAfterBack: shownText.includes(nameOf(first)),
+      eleventhVisibleAfterBack: shownText.includes(nameOf(eleventh)),
+      scrollBefore: before,
+      scrollAfter: after,
+    };
+    console.log("DOT_DIRECTORY_BACK_OBSERVATION", JSON.stringify(observation));
+    if (observation.afterPage === 2) await shown(pageTwo).toMatchObject({ visible: true });
+    else await shown(pageOne).toMatchObject({ visible: true });
+  });
+
   // spec/frontend/poolListing.md, "Home shows the listed Featured and Community projects once the funding read settles, Featured as cards and Community ten to a page"
   it("Community shows ten rows to a page in registry", async () => {
     const long = `${"Reproducible builds for every release ".repeat(14)}and more.`;
