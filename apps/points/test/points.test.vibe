@@ -1451,7 +1451,7 @@ import { seededGithub, slopbotFake } from fakes
           qualifying: "run_alias",
           otherAuthor: null,
           finalizedAfterMerge: null,
-          mergedBeforeDecember: null,
+          mergedBeforeDecember: "run_x",
           olderTerms: null,
           ineligible: null,
           otherRepository: null,

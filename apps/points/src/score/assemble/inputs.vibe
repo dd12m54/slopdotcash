@@ -133,7 +133,7 @@ effect function traceBindings(collection: Collection) {
 export function traceBinding(pull: TracedPull, byPull: ReadonlyMap<string, ReadonlyArray<Qualification>>, registry: Registry): TraceBinding | undefined {
   const merged = millisOf(pull.mergedAt)
   const author = pull.author
-  if (!(merged >= traceDoublingFromMs) || author === null || isBot(author)) return undefined
+  if (author === null || isBot(author)) return undefined
   const authorId = githubUserIdFromNodeId(author.id)
   if (authorId === 0n) return undefined
   const [found] = (byPull.get(pull.id) ?? [])
