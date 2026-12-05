@@ -1,0 +1,77 @@
+name: Slop wanted-link MP4 evidence
+on:
+  push:
+    branches: [dot-ci/slop-wanted-release-evidence-1205]
+    paths: [.github/workflows/dot-slop-wanted-link.yml]
+permissions:
+  contents: read
+env:
+  TURBO_TELEMETRY_DISABLED: '1'
+  TURBO_CACHE: local:rw
+jobs:
+  evidence:
+    if: github.repository == 'dd12m54/slopdotcash' && github.ref == 'refs/heads/dot-ci/slop-wanted-release-evidence-1205'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .nvmrc
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+        with:
+          run_install: false
+      - name: Confirm the source pin and prepare the browser fixture
+        run: |
+          git diff --exit-code 542a295f0eb129da0ac6c8bcc62f6292ab0db512 -- . ':!.dot-ci/wanted-code.patch' ':!.dot-ci/wanted-test.patch' ':!.dot-ci/wanted-capture.py' ':!.github/workflows/dot-slop-wanted-link.yml'
+          git apply --check .dot-ci/wanted-code.patch .dot-ci/wanted-test.patch
+          git apply .dot-ci/wanted-test.patch
+          python3 .dot-ci/wanted-capture.py
+      - name: Install locked dependencies and Chromium
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm rebuild esbuild workerd
+          pnpm run prepare
+          pnpm exec playwright install --with-deps --only-shell chromium
+      - name: Record the unpatched project page
+        run: pnpm --filter @repo/frontend run test:browser test/frontend-ui-public.browser.test.tsx -t 'shared wanted link before'
+      - name: Record the same link on the proposed revision
+        run: |
+          git apply .dot-ci/wanted-code.patch
+          pnpm --filter @repo/frontend run test:browser test/frontend-ui-public.browser.test.tsx -t 'shared wanted link after'
+      - name: Encode before and after MP4
+        run: |
+          for stage in before after; do
+            ffmpeg -hide_banner -loglevel error -i "qa-evidence/$stage.webm" -map 0:v:0 -c:v libx264 -pix_fmt yuv420p -movflags +faststart "qa-evidence/$stage.mp4"
+            ffprobe -v error -select_streams v:0 -show_entries stream=codec_name "qa-evidence/$stage.mp4"
+          done
+      - name: Attach screenshots and videos
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: slop-wanted-link-browser-evidence
+          path: qa-evidence/*
+          retention-days: 3
+          if-no-files-found: error
+  publish:
+    needs: evidence
+    if: github.repository == 'dd12m54/slopdotcash' && github.ref == 'refs/heads/dot-ci/slop-wanted-release-evidence-1205'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: slop-wanted-link-browser-evidence
+          path: media
+      - name: Publish only synthetic UI evidence to the fork
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for file in before.mp4 after.mp4 before.png after.png; do test -s "media/$file"; done
+          gh release create "dot-evidence-wanted-link-a0cc5b9" --repo dd12m54/slopdotcash --target a0cc5b9e99f51e7206c9e85994ca69254af5c19f --title "Wanted link browser evidence" --notes "Playwright captures using only synthetic project data, before on 542a295f0eb129da0ac6c8bcc62f6292ab0db512 and after applying the proposed product change." --prerelease --latest=false media/before.mp4 media/after.mp4 media/before.png media/after.png
