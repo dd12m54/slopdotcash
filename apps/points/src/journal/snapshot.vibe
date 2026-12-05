@@ -450,7 +450,19 @@ effect function zeroSupersededCredit(store: Store, buffer: Row[], found: Readonl
     const named = new Set(members.map((zeroing) => zeroing.row.award.key))
     const positive = [...store.units.get(unit)?.keys ?? []].filter((key) => (store.latest.get(key)?.award.amount ?? 0) > 0)
     if (positive.some((key) => !named.has(key))) {
-      hold(store, { subject: unit, reason: "a superseded work unit is only partly absent from the snapshot", digest })
+      const reverted = members.filter((zeroing) => zeroing.supersession.coverage === "CoverageReverted")
+      if (reverted.length === 0) {
+        hold(store, { subject: unit, reason: "a superseded work unit is only partly absent from the snapshot", digest })
+        continue
+      }
+      for (const zeroing of reverted) {
+        const rows = [...store.units.get(unit)?.keys ?? []].flatMap((key) => {
+          const row = store.latest.get(key)
+          return row === undefined ? [] : [row]
+        })
+        try commit(store, buffer, try zeroOne(store, unit, rows, zeroing, digest, recordedAt))
+      }
+      if (reverted.length < members.length) hold(store, { subject: unit, reason: "a superseded work unit is only partly absent from the snapshot", digest })
       continue
     }
     try commit(store, buffer, try zeroOne(store, unit, members.map((zeroing) => zeroing.row), first, digest, recordedAt))
