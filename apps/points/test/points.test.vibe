@@ -1518,6 +1518,30 @@ import { seededGithub, slopbotFake } from fakes
     }))
   })
 
+  it.effect('A joint unit completed in December doubles through a traced member merged in November (spec/points/journal.md, "A qualifying trace doubles its author\'s own share of a credited unit once, from December 2026"; spec/contributor/traceServer.md, "A trace doubles accepted work only through its own single opened pull request, finalized by the merge, with a passing structural check")', () => effect {
+    const ada = { ...actor("ada"), id: "MDQ6VXNlcjEwMQ==" }
+    const gina = actor("gina")
+    const registry = registryOf({
+      registered: [{ id: repository, owner: "SlopDotCash", name: "slop", displayName: "Slop", githubUrl: `https://github.com/${repository}`, description: "Slop", integrationBranch: "develop", projectId: "slop", nodeId: "R_slop", aliases: [] }],
+      targets: [],
+      projects: [{ id: "slop", skillSourcePath: "SKILL.md" }],
+    })
+    const row: Qualification = { runId: "run_november_member", githubUserId: "101", projectId: "slop", repository, pullRequestNodeId: "PR_921", traceSha256: "a".repeat(64), finalizedAt: "2026-11-30T09:00:00.000Z", termsVersion: "private-trace-v4", doubling: "eligible" }
+    const binding = traceBinding({ id: "PR_921", mergedAt: "2026-11-30T10:00:00Z", author: ada, repository, project: "slop" }, new Map([["PR_921", [row]]]), registry)
+    const earlier = pull(921, "2026-11-30T10:00:00Z", ada, [commit("n1", ada, 10, 0)], binding === undefined ? {} : { traceQualification: binding })
+    const landed = pull(922, "2026-12-08T10:00:00Z", gina, [commit("n2", gina, 10, 0)])
+    const scoring = try scoreSnapshot(facts([earlier, landed], {
+      windowFrom: "2026-11-15T00:00:00.000Z",
+      windowTo: "2026-12-20T00:00:00.000Z",
+      joint: [decision("y", [earlier, landed], [unit("wu_slop_november_joint", "small", [earlier, landed], ["n1", "n2"], "Both.")], { recordedAt: "2026-12-09T00:00:00.000Z" })],
+    }))
+    try Effect.try(() => assert.deepStrictEqual(plain({
+      doubled: scoring.ledger.filter((event) => event.category === "trace-doubling").map((event) => [event.id, event.actor.login, event.scoreThirds, event.traceRunId]),
+    }), {
+      doubled: [["PR_922:joint:wu_slop_november_joint:merged:MDQ6VXNlcjEwMQ==:trace", "ada", 1.5, "run_november_member"]],
+    }))
+  })
+
   const leo = actor("leo")
   const nia = actor("nia")
   const quin = actor("quin")
