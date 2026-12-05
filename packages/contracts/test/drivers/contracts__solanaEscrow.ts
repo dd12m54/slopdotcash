@@ -15,7 +15,6 @@ import {
   type Role,
   CONFIG,
   DEFAULT_KEY,
-  EPOCH_SLOTS,
   INSTRUCTIONS_SYSVAR,
   PROGRAM,
   PROGRAM_DATA,
@@ -202,10 +201,7 @@ async function live(): Promise<Live | undefined> {
   return { address: walk.project, project, vault: vaultAddress(walk.project), mint };
 }
 
-async function send(instructions: ReadonlyArray<Instruction>, signers: ReadonlyArray<Keypair> = []): Promise<boolean> {
-  if (((await ready().rpc("getSlot", [{ commitment: "processed" }])) as number) >= EPOCH_SLOTS / 2) await restart(walk.now);
-  return ready().send(instructions, signers);
-}
+const send = (instructions: ReadonlyArray<Instruction>, signers: ReadonlyArray<Keypair> = []) => ready().send(instructions, signers);
 
 async function tokenAmount(address: Address): Promise<bigint> {
   const [account] = await ready().accounts([address]);
