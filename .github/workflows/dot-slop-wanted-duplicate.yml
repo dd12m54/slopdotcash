@@ -1,0 +1,48 @@
+name: Compare wanted link against upstream PR 4083
+on:
+  push:
+    branches: [dot-ci/slop-wanted-check-4083-1205]
+    paths: [.github/workflows/dot-slop-wanted-duplicate.yml]
+permissions:
+  contents: read
+env:
+  TURBO_TELEMETRY_DISABLED: '1'
+  TURBO_CACHE: local:rw
+jobs:
+  browser:
+    if: github.repository == 'dd12m54/slopdotcash' && github.ref == 'refs/heads/dot-ci/slop-wanted-check-4083-1205'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: proof
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: SlopDotCash/slopdotcash
+          ref: refs/pull/4083/head
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: candidate/.nvmrc
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+        with:
+          package_json_file: candidate/package.json
+          run_install: false
+      - name: Verify exact comparison head and insert only the synthetic browser journey
+        working-directory: candidate
+        run: |
+          test "$(git rev-parse HEAD)" = "4346fb8b04b6c1738582b8ff15ff2758a615e100"
+          python3 ../proof/.dot-ci/wanted-duplicate.py
+      - name: Install locked dependencies and Chromium
+        working-directory: candidate
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm rebuild esbuild workerd
+          pnpm run prepare
+          pnpm exec playwright install --with-deps --only-shell chromium
+      - name: Check actual browser behavior on PR 4083
+        working-directory: candidate
+        run: pnpm --filter @repo/frontend run test:browser test/frontend-ui-public.browser.test.tsx -t 'detects whether the shared wanted link regresses on the nearest PR head'
