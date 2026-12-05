@@ -875,6 +875,30 @@ it("opens a shared wanted item link even when its item is past the first ten", a
   }, { timeout: journeyMs }).toBe(true);
 });
 
+// spec/frontend/requests.md, "Loading, empty, stale, denied, invalid and unavailable remain distinct"
+it("observes Suggested work while its public wanted list is still loading", async () => {
+  const project: Listed = { id: "j4-wanted-pending", tier: "community", repositoryId: 1488 };
+  const endpoint = `/api/v1/projects/${project.id}/wanted`;
+  const title = "Document local setup";
+  await site.published();
+  await list(project);
+  await site.sql(
+    "INSERT INTO wanted_items(project_id,number,repository,title,description,state,created_at,created_by) VALUES(?,?,?,?,?,'open',?,?)",
+    project.id, 1, `${steward.login}/${project.id}`, title, "Explain how to run the example.", new Date().toISOString(), String(steward.id),
+  );
+  await site.hold("GET", endpoint);
+  try {
+    await opened(`/projects/${project.id}`, nameOf(project));
+    await expect.poll(async () => (await site.sent()).some(({ method, path }) => method === "GET" && path === endpoint), { timeout: journeyMs }).toBe(true);
+    await shown({ text: "Nothing open", exact: true }).toMatchObject({ visible: true });
+    expect((await site.read({ text: title, exact: true })).count).toBe(0);
+  } finally {
+    await site.release("GET", endpoint);
+  }
+  await shown({ text: title, exact: true }).toMatchObject({ visible: true });
+  await shown({ text: "Nothing open", exact: true }).toMatchObject({ count: 0 });
+});
+
 const charter = pool("charter", 1451, "300000000", "$300");
 const noFeed = pool("j4-no-feed", 1452, "300000000", "$300");
 const bluesky = "public.api.bsky.app";
