@@ -1,0 +1,115 @@
+import { assert, layer } from "@effect/vitest"
+import { webCrypto } from "@repo/platform/crypto"
+import type { Actor, ClosedPull, ScoringFacts } from "../src/score/facts.vibe"
+import { scoreSnapshot } from "../src/score/snapshot.vibe"
+
+const repository = "elizaOS/eliza"
+const head = "c".repeat(40)
+const substantive = "Checked the boundary conditions and verified the diff locally."
+
+function actor(id: string, login: string): Actor {
+  return {
+    id,
+    login,
+    avatarUrl: `https://avatars.githubusercontent.com/${login}`,
+    url: `https://github.com/${login}`,
+    kind: "User",
+  }
+}
+
+function closedPull(number: number, reviewer: Actor, closedBy: Actor | null): ClosedPull {
+  const author = actor("U_author_probe", "author-probe")
+  return {
+    id: `PR_${number}`,
+    number,
+    repository,
+    project: "eliza",
+    url: `https://github.com/${repository}/pull/${number}`,
+    title: `Closed review probe ${number}`,
+    closedAt: "2026-11-10T12:00:00Z",
+    author,
+    closedBy,
+    headRefOid: head,
+    commits: [{
+      oid: head,
+      parentCount: 1,
+      author,
+      retained: null,
+      additions: 10,
+      deletions: 2,
+      attributions: [{ limited: false, files: [{ filename: "src/index.ts", previousFilename: null, additions: 10, deletions: 2 }] }],
+      resolutions: [],
+    }],
+    reviews: [{
+      id: `PRR_probe_${number}`,
+      url: `https://github.com/${repository}/pull/${number}#pullrequestreview-1`,
+      author: reviewer,
+      state: "APPROVED",
+      submittedAt: "2026-11-09T10:00:00Z",
+      body: substantive,
+      inlineCommentCount: 0,
+      commitId: head,
+      traceUpload: false,
+    }],
+    assessment: {
+      tier: "medium",
+      source: "PaidApiReceipt",
+      digest: `digest-probe-${number}`,
+      rubric: "probe",
+      model: "probe",
+      head,
+      recordedAt: "2026-11-10T13:00:00Z",
+      rationale: "probe",
+    },
+    reviewValues: [{ reviewId: `PRR_probe_${number}`, tier: "standard", finding: "probe finding", outcome: "probe outcome" }],
+    externalPrize: false,
+  }
+}
+
+layer(webCrypto, { excludeTestServices: true })((it) => {
+  it.effect('A pull request closed by its own author credits no review, while maintainer and unknown closers keep credit (spec/points/reviews.md, "A pull request closed by its own author credits no review")', () => effect {
+    const maintainer = actor("U_maintainer_probe", "maintainer-probe")
+    const author = actor("U_author_probe", "author-probe")
+    const reviewerA = actor("U_reviewer_probe_a", "reviewer-probe-a")
+    const reviewerB = actor("U_reviewer_probe_b", "reviewer-probe-b")
+    const reviewerC = actor("U_reviewer_probe_c", "reviewer-probe-c")
+
+    const facts: ScoringFacts = {
+      mode: "rolling",
+      valueInput: false,
+      windowFrom: "2026-11-01T00:00:00.000Z",
+      windowTo: "2026-11-20T00:00:00.000Z",
+      merged: [],
+      closedUnmerged: [
+        closedPull(951, reviewerA, maintainer),
+        closedPull(952, reviewerB, author),
+        closedPull(953, reviewerC, null),
+      ],
+      contexts: [],
+      joint: [],
+      attributionHolds: new Set(),
+      heldUnits: [],
+      openReviewedAt: [],
+      penalties: [],
+      projects: new Map([[repository, "eliza"]]),
+      bans: new Map(),
+      activity: new Map(),
+    }
+
+    const scored = try scoreSnapshot(facts)
+    const creditOf = (number: number) => scored.ledger.find((event) => event.id === `PR_${number}:value-review:PRR_probe_${number}`)
+
+    // Baseline (positive control): maintainer-closed pull credits its reviewer.
+    const baseline = creditOf(951)
+    assert.isDefined(baseline)
+    assert.isAbove(baseline?.scoreThirds ?? 0, 0)
+
+    // Symptom assertion: author-closed pull credits no review.
+    assert.isUndefined(creditOf(952))
+
+    // Unknown closer keeps the value policy.
+    const unknown = creditOf(953)
+    assert.isDefined(unknown)
+    assert.isAbove(unknown?.scoreThirds ?? 0, 0)
+  })
+})
