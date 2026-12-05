@@ -145,3 +145,30 @@ it.effect('Joint line weights: a renamed file\'s changed lines count once across
     held: [["PR_401", "incomplete-lines"], ["PR_402", "incomplete-lines"]],
   }))
 })
+
+it.effect('Joint allocation evidence: a sole recipient is credited in full even when line evidence is incomplete, and a zero-line recipient beside a positive one receives nothing (spec/points/allocation.md, "Eligible recipients have unique positive actor IDs and nonnegative line evidence, complete when there are several"; spec/points/allocation.md, "Largest remainder preserves the fixed pool and resolves equal remainders by actor ID")', () => effect {
+  const solo = pull(501, "2026-11-04T10:00:00Z", alice, [commit("s1", alice, [changed("src/s.ts", 8, 0)])])
+  const soloUnit = unit("wu_slop_solo", [solo], [claim("claim-s", solo, "s1", "src/s.ts")])
+  const soloOutcome = try outcome([solo], [decision("e", [solo], [soloUnit])])
+  try Effect.try(() => assert.deepStrictEqual(soloOutcome, {
+    credited: [["PR_501:joint:wu_slop_solo:merged:U_alice", 9]],
+    held: [],
+  }))
+
+  const soloLimited = pull(502, "2026-11-04T10:00:00Z", alice, [commit("s2", alice, [changed("src/s.ts", 8, 0)], { attributions: [attributed([changed("src/s.ts", 8, 0)], true)] })])
+  const soloLimitedUnit = unit("wu_slop_solo_limited", [soloLimited], [claim("claim-s2", soloLimited, "s2", "src/s.ts")])
+  const soloLimitedOutcome = try outcome([soloLimited], [decision("f", [soloLimited], [soloLimitedUnit])])
+  try Effect.try(() => assert.deepStrictEqual(soloLimitedOutcome, {
+    credited: [["PR_502:joint:wu_slop_solo_limited:merged:U_alice", 9]],
+    held: [],
+  }))
+
+  const zero = pull(503, "2026-11-04T10:00:00Z", bob, [commit("z1", bob, [changed("src/z.ts", 0, 0)])])
+  const positive = pull(504, "2026-11-06T10:00:00Z", carol, [commit("p1", carol, [changed("src/p.ts", 4, 0)])])
+  const zeroUnit = unit("wu_slop_zero", [zero, positive], [claim("claim-z", zero, "z1", "src/z.ts"), claim("claim-p", positive, "p1", "src/p.ts")])
+  const zeroOutcome = try outcome([zero, positive], [decision("g", [zero, positive], [zeroUnit])])
+  try Effect.try(() => assert.deepStrictEqual(zeroOutcome, {
+    credited: [["PR_504:joint:wu_slop_zero:merged:U_carol", 9]],
+    held: [],
+  }))
+})
