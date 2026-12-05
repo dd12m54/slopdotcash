@@ -103,3 +103,25 @@ it.effect(`A refusal that lists its pull requests outside its text holds them to
   const result = try assembleHolding(collection, run)
   try Effect.try(() => assert.deepStrictEqual({ result, holds: seen.at(-1)?.value.attributionHolds.map((hold) => hold.sourceId) }, { result: "snapshot", holds: ["PR_3", "PR_4"] }))
 })
+
+it.effect(`A held pull request is listed with the month its qualifying review counts in, not only its merge month (${listed})`, () => effect {
+  const reviewer = { id: "U_reviewer", login: "reviewer", avatarUrl: "", url: "", kind: "User" }
+  const author = { id: "U_author", login: "author", avatarUrl: "", url: "", kind: "User" }
+  const listedHolds = assemblyHoldsOf([{ sourceId: "PR_7", limitations: [assemblyHoldLimitation] }], [
+    {
+      id: "PR_7",
+      repository: "SlopDotCash/slop",
+      number: 7,
+      url: url(7),
+      acceptedAt: "2026-12-01T01:00:00.000Z",
+      merged: undefined,
+      reviews: [{ id: "PRR_1", url: url(7), author: reviewer, state: "CHANGES_REQUESTED", submittedAt: "2026-11-30T23:00:00.000Z", body: "This change drops the retry bound the spec requires here.", inlineCommentCount: 1, commitId: null, traceUpload: false }],
+      author,
+      externalPrize: false,
+    } as unknown as CoverageSource,
+  ])
+  try Effect.try(() => assert.deepStrictEqual(listedHolds, [
+    { pullRequestId: "PR_7", repository: "SlopDotCash/slop", occurredAt: "2026-11-30T23:00:00.000Z" },
+    { pullRequestId: "PR_7", repository: "SlopDotCash/slop", occurredAt: "2026-12-01T01:00:00.000Z" },
+  ]))
+})
