@@ -507,6 +507,56 @@ layer(Layer.mergeAll(Started, webCrypto), { excludeTestServices: true, timeout: 
     }
   })
 
+
+  it.effect('A maintainer share change starts with the next month: an entry ending before the month does not hold it, and the first entry reaching the month sets it (spec/settlement/maintainerShare.md, "A change starts with the next UTC month, and a month is proposed only from a complete read"; spec/backend/projects.md, "The maintainer share is an owner setting whose history only the server writes")', () => effect {
+    const { env } = try Journey
+    const anna = person(11, "anna")
+    const histbase = try registered(env, "histbase410", "1000", {}, { authority: { repositoryId: 741, repositoryNodeId: "R_histbase410" }, reward: { maintainerShare: 2000 }, repositories: [{ id: "acme/histbase410" }] })
+    const histnext = try registered(env, "histnext410", "1000", {}, { authority: { repositoryId: 742, repositoryNodeId: "R_histnext410" }, reward: { maintainerShareHistory: [{ throughCycle: "2026-10", basisPoints: 1000 }], maintainerShare: 3000 }, repositories: [{ id: "acme/histnext410" }] })
+    const histmid = try registered(env, "histmid410", "1000", {}, { authority: { repositoryId: 743, repositoryNodeId: "R_histmid410" }, reward: { maintainerShareHistory: [{ throughCycle: "2026-10", basisPoints: 1000 }, { throughCycle: "2026-11", basisPoints: 2000 }], maintainerShare: 3000 }, repositories: [{ id: "acme/histmid410" }] })
+    const journeyProjects = new Set(["histbase410", "histnext410", "histmid410"])
+    const ledgers = try ledgersOf({
+      histbase410: [{ githubId: "1001", login: "first", points: 1 }],
+      histnext410: [{ githubId: "1001", login: "first", points: 1 }],
+      histmid410: [{ githubId: "1001", login: "first", points: 1 }],
+    })
+    const pages: Readonly<Record<string, unknown>> = {
+      "histbase410:": page("R_histbase410", null, [pull(1, "2026-11-05T10:00:00.000Z", { mergedBy: anna })]),
+      "histnext410:": page("R_histnext410", null, [pull(1, "2026-11-05T10:00:00.000Z", { mergedBy: anna })]),
+      "histmid410:": page("R_histmid410", null, [pull(1, "2026-11-05T10:00:00.000Z", { mergedBy: anna })]),
+    }
+    const answer: Answer = (variables) => pages[`${variables.name}:${variables.after ?? ""}`] ?? { errors: [{ type: "NOT_FOUND", message: "unexpected page" }] }
+    appKey = (try Effect.try(() => githubFake())).app.privateKeyPem
+    asked.length = 0
+    provide services(env, [histbase, histnext, histmid], ledgers, answer) {
+      try proposeMonth(["--cycle", "2026-11"])
+      const all = try proposals(env)
+      const baseShare = try maintainerShareOf(env, "histbase410")
+      const nextShare = try maintainerShareOf(env, "histnext410")
+      const midShare = try maintainerShareOf(env, "histmid410")
+      const baseRows = try proposedRows(env, "histbase410")
+      const nextRows = try proposedRows(env, "histnext410")
+      const midRows = try proposedRows(env, "histmid410")
+      try same({
+        proposed: all.filter((row) => journeyProjects.has(row.project_id)).map((row) => [row.project_id, row.cap_base, row.recipient_count]),
+        baseShare: baseShare.map((row) => [row.basis_points, row.pool_base]),
+        nextShare: nextShare.map((row) => [row.basis_points, row.pool_base]),
+        midShare: midShare.map((row) => [row.basis_points, row.pool_base]),
+        baseRows: baseRows.map((row) => [row.github_user_id, row.gross_base]),
+        nextRows: nextRows.map((row) => [row.github_user_id, row.gross_base]),
+        midRows: midRows.map((row) => [row.github_user_id, row.gross_base]),
+      }, {
+        proposed: [["histbase410", "1000", 2], ["histmid410", "1000", 2], ["histnext410", "1000", 2]],
+        baseShare: [[2000, "200"]],
+        nextShare: [[3000, "300"]],
+        midShare: [[2000, "200"]],
+        baseRows: [["1001", "800"], ["11", "200"]],
+        nextRows: [["1001", "700"], ["11", "300"]],
+        midRows: [["1001", "800"], ["11", "200"]],
+      })
+    }
+  })
+
   it.effect('A pull request updated while the maintainer decision read runs is still counted, and a read that never settles is refused (spec/settlement/maintainerShare.md, "A change starts with the next UTC month, and a month is proposed only from a complete read")', () => effect {
     const { env } = try Journey
     const ana = person(21, "ana")
