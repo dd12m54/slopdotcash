@@ -635,7 +635,7 @@ layer(Layer.merge(Started, webCrypto), { excludeTestServices: true, timeout: "30
     const restore = try ask(env, "/echo/monthly/2026-11/allocations", { as: steward, json: { githubUserId: "101", grossBase: "500000000", expectedSequence: 2 } })
     const after = try ask(env, "/echo/monthly/2026-11", { as: steward })
     const allocations = allocationsOf(after)
-    const total = allocations.reduce((sum, row) => sum + BigInt(String(row[1])), 0n)
+    const total = try orDie(Effect.try(() => allocations.reduce((sum, row) => sum + BigInt(String(row[1])), 0n)))
     try same({ baseline, cut: cut.status, raised: raised.status, beyond: errorOf(beyond), restore: errorOf(restore), allocations, total: total.toString(), cap: field(after.body, "proposal", "capBase") }, {
       baseline: [["77", "100000000"], ["101", "500000000"], ["102", "400000000"]],
       cut: 200, raised: 200, beyond: [400, "invalid_allocation"], restore: [400, "invalid_allocation"],
