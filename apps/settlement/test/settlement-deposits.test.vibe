@@ -342,7 +342,7 @@ layer(Started, { excludeTestServices: true, timeout: "120 seconds" })((it) => {
       try same([third?.recorded, again?.recorded], [2, 0])
       const late = try solanaTransaction(80, [depositCall(PROJECT, 3_000_000n)], () => [])
       const stale = try openSolanaDeposits(probeKey, 25)
-      try stale.start(1, "payments-worker", try stale.cursor(), [late.signature])
+      try stale.start(1, "payments-worker", try stale.cursor(), [])
       history.push(late)
       const fourth = try recordRegistryDeposits([probeVault], "ordinary")
       try same([fourth?.recorded, try storedSolanaCursor(probeKey)], [1, { position: late.signature, pendingTop: null, resumeBefore: null }])
