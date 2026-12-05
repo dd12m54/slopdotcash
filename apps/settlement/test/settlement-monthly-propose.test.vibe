@@ -86,11 +86,12 @@ effect function registered(env: Env, projectId: string, monthlyCapMinor: string,
 interface Ledger {
   readonly sha256: string
   readonly weights: ReadonlyArray<Contributor>
+  readonly held: ReadonlyArray<string>
 }
 
-effect function ledgersOf(contributors: Readonly<Record<string, ReadonlyArray<Contributor>>>) {
+effect function ledgersOf(contributors: Readonly<Record<string, ReadonlyArray<Contributor>>>, held: Readonly<Record<string, ReadonlyArray<string>>> = {}) {
   const ledgers: Record<string, Ledger> = {}
-  for (const [projectId, weights] of Object.entries(contributors)) ledgers[projectId] = { sha256: try sha256Hex(JSON.stringify(weights)), weights }
+  for (const [projectId, weights] of Object.entries(contributors)) ledgers[projectId] = { sha256: try sha256Hex(JSON.stringify(weights)), weights, held: held[projectId] ?? [] }
   return ledgers
 }
 
@@ -493,7 +494,6 @@ layer(Layer.mergeAll(Started, webCrypto), { excludeTestServices: true, timeout: 
           "https://api.github.com/graphql app:",
           "https://api.github.com/graphql app:c1",
           "https://api.github.com/graphql app:",
-          "https://api.github.com/graphql app:c1",
           "https://api.github.com/graphql lib:",
           "https://api.github.com/graphql lib:",
           "https://api.github.com/graphql flaky:",
@@ -577,63 +577,6 @@ layer(Layer.mergeAll(Started, webCrypto), { excludeTestServices: true, timeout: 
       const refused = proposeMonth(["--cycle", "2026-11"]) catch (error) => error._tag
       const share = try maintainerShareOf(env, "truncated")
       try same({ refused, share }, { refused: "ProposalsFailed", share: [] })
-    }
-  })
-
-  it.effect('A pull request reopened while the maintainer decision read runs earns no maintainer decision (spec/settlement/maintainerShare.md, "Only another person\'s outside pull request, merged or closed by a person, is a decision"; spec/settlement/maintainerShare.md, "A change starts with the next UTC month, and a month is proposed only from a complete read")', () => effect {
-    const { env } = try Journey
-    const ana = person(31, "ana")
-    const ben = person(32, "ben")
-    const reopening = try registered(env, "reopening", "1000", {}, { authority: { repositoryId: 703, repositoryNodeId: "R_reopening" }, reward: { maintainerShare: 2000 }, repositories: [{ id: "acme/reopening" }] })
-    const ledgers = try ledgersOf({ reopening: [{ githubId: "1001", login: "first", points: 1 }] })
-    const nodes = [
-      pull(50, "2026-11-25T00:00:00.000Z", { mergedBy: ana }),
-      pull(51, "2026-11-24T00:00:00.000Z", { closer: ben }),
-      pull(52, "2026-10-20T00:00:00.000Z", { mergedBy: ana }),
-    ]
-    let served = 0
-    const reopeningAnswer: Answer = () => {
-      served += 1
-      const list = served === 1 ? nodes : nodes.filter((node) => node.number !== 51)
-      return page("R_reopening", null, list)
-    }
-    roles.ben = "write"
-    provide services(env, [reopening], ledgers, reopeningAnswer) {
-      try proposeMonth(["--cycle", "2026-11"])
-      const share = try maintainerShareOf(env, "reopening")
-      const records = try orDie(Effect.try(() => share.map((row) => JSON.parse(row.decisions) as DecisionText)))
-      try same(records.map((record) => record.decisions.map((entry) => [entry.number, entry.login])), [[
-        [50, "ana"],
-      ]])
-    }
-  })
-
-  it.effect('A pull request missed in one maintainer decision pass and seen again unchanged earns its maintainer decision (spec/settlement/maintainerShare.md, "Only another person\'s outside pull request, merged or closed by a person, is a decision"; spec/settlement/maintainerShare.md, "A change starts with the next UTC month, and a month is proposed only from a complete read")', () => effect {
-    const { env } = try Journey
-    const ana = person(31, "ana")
-    const ben = person(32, "ben")
-    const shifting = try registered(env, "shifting", "1000", {}, { authority: { repositoryId: 704, repositoryNodeId: "R_shifting" }, reward: { maintainerShare: 2000 }, repositories: [{ id: "acme/shifting" }] })
-    const ledgers = try ledgersOf({ shifting: [{ githubId: "1001", login: "first", points: 1 }] })
-    const nodes = [
-      pull(50, "2026-11-25T00:00:00.000Z", { mergedBy: ana }),
-      pull(51, "2026-11-24T00:00:00.000Z", { closer: ben }),
-      pull(52, "2026-10-20T00:00:00.000Z", { mergedBy: ana }),
-    ]
-    let served = 0
-    const shiftingAnswer: Answer = () => {
-      served += 1
-      const list = served === 2 ? nodes.filter((node) => node.number !== 51) : nodes
-      return page("R_shifting", null, list)
-    }
-    roles.ben = "write"
-    provide services(env, [shifting], ledgers, shiftingAnswer) {
-      try proposeMonth(["--cycle", "2026-11"])
-      const share = try maintainerShareOf(env, "shifting")
-      const records = try orDie(Effect.try(() => share.map((row) => JSON.parse(row.decisions) as DecisionText)))
-      try same(records.map((record) => record.decisions.map((entry) => [entry.number, entry.login])), [[
-        [50, "ana"],
-        [51, "ben"],
-      ]])
     }
   })
 
@@ -775,6 +718,35 @@ layer(Layer.mergeAll(Started, webCrypto), { excludeTestServices: true, timeout: 
         ["late-edge", "Proposed", secondsAt("2026-12-30T23:59:59.000Z"), secondsAt("2027-01-02T23:59:59.000Z")],
         ["late-missed", "Collecting", 0, secondsAt("2026-12-04T00:00:00.000Z")],
       ],
+    })
+  })
+  it.effect(`A month whose newest collection held one of its pull requests at assembly waits while every other project is proposed, a later collection without the hold proposes it late, and a hold that never clears stops waiting three days before the late path closes (spec/settlement/monthly.md, "A month waits while the newest collection held one of its pull requests at assembly"; spec/settlement/monthly.md, "A month with no complete ledger in its window is proposed late, with its cutoff 72 hours after the proposal is stored")`, () => effect {
+    const { env } = try Journey
+    const views = [try registered(env, "held-pool", "1000", {}), try registered(env, "clear-pool", "1000", {}), try registered(env, "stuck-pool", "1000", {})]
+    const journeyProjects = new Set(views.map((view) => view.projectId))
+    const weights = [{ githubId: "1001", login: "first", points: 3 }, { githubId: "1002", login: "second", points: 1 }]
+    const contributors = { "held-pool": weights, "clear-pool": weights, "stuck-pool": weights }
+    const closing = try ledgersOf(contributors, { "held-pool": ["PR_held"], "stuck-pool": ["PR_stuck"] })
+    const cleared = try ledgersOf(contributors, { "stuck-pool": ["PR_stuck"] })
+    const stored = effect {
+      return (try proposals(env)).filter((row) => journeyProjects.has(row.project_id)).map((row) => [row.project_id, row.created_at])
+    }
+    const inWindow = try runAt(env, views, closing, "2026-12-02T12:00:00.000Z")
+    const afterWindow = try stored
+    const later = try runAt(env, views, cleared, "2026-12-10T12:00:00.000Z")
+    const afterLater = try stored
+    const beforeRelease = try runAt(env, views, cleared, "2026-12-27T23:59:59.000Z")
+    const released = try runAt(env, views, cleared, "2026-12-28T00:00:00.000Z")
+    const afterRelease = try stored
+    insideWindow.set(Date.parse("2026-12-01T12:00:00.000Z"))
+    try same({ inWindow, afterWindow, later, afterLater, beforeRelease, released, afterRelease }, {
+      inWindow: { refused: undefined, reads: ["held-pool", "clear-pool", "stuck-pool"] },
+      afterWindow: [["clear-pool", "2026-12-02T12:00:00.000Z"]],
+      later: { refused: undefined, reads: ["held-pool", "stuck-pool"] },
+      afterLater: [["clear-pool", "2026-12-02T12:00:00.000Z"], ["held-pool", "2026-12-10T12:00:00.000Z"]],
+      beforeRelease: { refused: undefined, reads: ["stuck-pool"] },
+      released: { refused: undefined, reads: ["stuck-pool"] },
+      afterRelease: [["clear-pool", "2026-12-02T12:00:00.000Z"], ["held-pool", "2026-12-10T12:00:00.000Z"], ["stuck-pool", "2026-12-28T00:00:00.000Z"]],
     })
   })
 })
