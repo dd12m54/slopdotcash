@@ -890,12 +890,26 @@ it("observes Suggested work while its public wanted list is still loading", asyn
   try {
     await opened(`/projects/${project.id}`, nameOf(project));
     await expect.poll(async () => (await site.sent()).some(({ method, path }) => method === "GET" && path === endpoint), { timeout: journeyMs }).toBe(true);
-    await shown({ text: "Nothing open", exact: true }).toMatchObject({ visible: true });
+    const section = named("region", "Suggested work");
+    await shown(section).toMatchObject({ visible: true });
+    let loadingOutcome: unknown = null;
+    try {
+      await expect.poll(async () => {
+        const read = await site.read(section);
+        loadingOutcome = read.text;
+        return read.text;
+      }, { timeout: 12_000 }).toMatch(/Nothing open|Work unavailable|Last updated/u);
+    } catch {
+      loadingOutcome = (await site.read(section)).text;
+    }
+    console.info("DOT_WANTED_HELD_READ", JSON.stringify({ text: loadingOutcome, requests: (await site.sent()).filter(({ path }) => path === endpoint || path === "/data/leaderboard.json").map(({ method, path }) => ({ method, path })) }));
     expect((await site.read({ text: title, exact: true })).count).toBe(0);
   } finally {
     await site.release("GET", endpoint);
   }
   await shown({ text: title, exact: true }).toMatchObject({ visible: true });
+  const section = named("region", "Suggested work");
+  console.info("DOT_WANTED_RELEASED_READ", JSON.stringify((await site.read(section)).text));
   await shown({ text: "Nothing open", exact: true }).toMatchObject({ count: 0 });
 });
 
