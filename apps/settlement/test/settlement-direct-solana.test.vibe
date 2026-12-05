@@ -282,6 +282,76 @@ layer(ChainsStarted, { excludeTestServices: true, timeout: "900 seconds" })((it)
     }
   })
 
+
+  it.effect('Fee-leg successor on anvil: researcher paid first, then only the fee leg is recovered (spec/settlement/directBounty.md, "A recovered request changes only an unpaid leg after exact retirement"; spec/settlement/directBounty.md, "Paid legs and prior intent generations remain permanent")', () => effect {
+    const { db } = try Ledger
+    const chains = try Chains
+    const { evm } = chains
+    const caseId = "sc_evm_fee_successor"
+    const gross = 4_000_000_000_000_000n
+    const [payerAccount, reporterAccount] = evm.accounts
+    const feeRecipient = reviewedFactory("base-mainnet")?.feeRecipient ?? ""
+    if (payerAccount === undefined || reporterAccount === undefined) return try die(new Error("anvil has too few accounts"))
+    try seedCase(db, caseId, "evm-fee-successor-project", "212", gross.toString())
+    awards.set(caseId, approved(caseId, "evm-fee-successor-project", gross.toString(), "Base", "0x0000000000000000000000000000000000000000"))
+    wallets.set(walletKey("212", "Base"), { address: reporterAccount.address.toLowerCase(), claimId: "claim-fee-reporter", digest: "b".repeat(64) })
+    wallets.set(walletKey("111", "Base"), { address: payerAccount.address.toLowerCase(), claimId: "claim-evm-payer", digest: "c".repeat(64) })
+    const reporter = (revision: number): CaseContext => ({ caseId, revision, reporterGithubId: "212", actorGithubId: "212" })
+    const payer = (revision: number): CaseContext => ({ caseId, revision, reporterGithubId: "212", actorGithubId: "111" })
+    provide Layer.mergeAll(d1(db), outbound, webCrypto, railsOf(chains), fakePorts) {
+      try directActions["consent-payment"](reporter(3), { network: "base-mainnet", confirmation: true }, nothing)
+      try directActions["prepare-payment"](payer(4), { network: "base-mainnet", confirmation: true }, nothing)
+      const intent = try currentIntentOf(db, caseId)
+      const cancellation = try promise(() => evm.transact({ from: payerAccount.address, to: payerAccount.address, value: 0n }))
+      try promise(() => evm.mine(2))
+      const researcherLeg = try promise(() => evm.transact({ from: payerAccount.address, to: reporterAccount.address, value: big(intent.netBase) }))
+      try promise(() => evm.mine(2))
+      const verifiedResearcher = try directActions["verify-payment"](payer(5), { transactionIds: [researcherLeg.transactionHash], confirmation: true }, nothing)
+      try same({
+        verifiedResearcher,
+        baselineLegs: try legsFor(caseId),
+        baselinePaid: (try rowsOf(db, "SELECT case_id FROM security_direct_payment_receipts WHERE case_id = ?", caseId)).length,
+      }, {
+        verifiedResearcher: { verified: true, rail: "direct" },
+        baselineLegs: [["Researcher", "PaidExact", (gross * 3n / 4n).toString()], ["Fee", "Unsent", (gross / 4n).toString()]],
+        baselinePaid: 0,
+      })
+      const view = try recoveryView(payer(6))
+      const uncancelled = try reasonOf(recoverPayment(payer(6), confirmed, nothing))
+      const recovered = try recoverPayment(payer(6), { confirmation: true, cancellationTransactionId: cancellation.transactionHash } satisfies RecoverPaymentBody, nothing)
+      const successor = try currentIntentOf(db, caseId)
+      const feeLeg = try promise(() => evm.transact({ from: payerAccount.address, to: feeRecipient as `0x${string}`, value: big(successor.feeBase) }))
+      try promise(() => evm.mine(2))
+      const verified = try directActions["verify-payment"](payer(7), { transactionIds: [feeLeg.transactionHash], confirmation: true }, nothing)
+      const revisions = try rowsOf(db, "SELECT generation, json_extract(retirement, '$.kind') AS kind, json_extract(intent, '$.recipient.id') AS recipient FROM security_direct_payment_revisions WHERE case_id = ?", caseId)
+      const nonces = try rowsOf(db, "SELECT generation, leg_index FROM security_direct_nonce_reservations WHERE case_id = ? ORDER BY generation, leg_index", caseId)
+      const paid = try rowsOf(db, "SELECT case_id FROM security_direct_payment_receipts WHERE case_id = ?", caseId)
+      try same({
+        view: [view?.mode, view?.legIndex, view?.role, view?.consented],
+        uncancelled,
+        recovered,
+        successor: [successor.recipient.id, successor.transfers[0]?.recipient.toLowerCase(), successor.transfers[1]?.recipient.toLowerCase(), successor.transactions?.[0]?.nonce === intent.transactions?.[0]?.nonce, successor.transactions?.[1]?.nonce !== intent.transactions?.[1]?.nonce],
+        verified,
+        revisions,
+        nonces,
+        paid: paid.length,
+        legs: try legsFor(caseId),
+        finished: try recoveryView(payer(8)),
+      }, {
+        view: ["retirement-required", 1, "fee", true],
+        uncancelled: "cancellationRequired",
+        recovered: { generation: 1, legIndex: 1, retirement: "finalized-cancellation" },
+        successor: ["claim-fee-reporter", reporterAccount.address.toLowerCase(), feeRecipient.toLowerCase(), true, true],
+        verified: { verified: true, rail: "direct" },
+        revisions: [{ generation: 1, kind: "evm-nonce-retired", recipient: "claim-fee-reporter" }],
+        nonces: [{ generation: 0, leg_index: 0 }, { generation: 0, leg_index: 1 }, { generation: 1, leg_index: 1 }],
+        paid: 1,
+        legs: [["Researcher", "PaidExact", (gross * 3n / 4n).toString()], ["Fee", "PaidExact", (gross / 4n).toString()]],
+        finished: null,
+      })
+    }
+  })
+
   it.effect('An old finalized winner ends recovery without a successor payment (spec/settlement/directBounty.md, "A recovered request changes only an unpaid leg after exact retirement"; spec/settlement/directBounty.md, "Each finalized transaction belongs to one ledger and one exact request")', () => effect {
     const { db } = try Ledger
     const chains = try Chains
