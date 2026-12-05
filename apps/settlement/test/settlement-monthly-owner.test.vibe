@@ -407,6 +407,38 @@ layer(Layer.merge(Started, webCrypto), { excludeTestServices: true, timeout: "30
     })
   })
 
+  it.effect('Excluded ban amounts do not delay the others when the vault covers only the payable total, and a reinstated account is payable again (spec/settlement/monthly.md, "Fresh finalized free funds must cover this month and every earlier unreserved obligation"; spec/settlement/monthly.md, "Obligations follow the frozen shares exactly, excluding only banned accounts")', () => effect {
+    const { env } = try Journey
+    clock.set(Date.parse("2026-12-02T12:00:00.000Z"))
+    try proposed(env, "foxtrot")
+    const baselineFinal = try ask(env, "/foxtrot/monthly/2026-11/finalize", { as: steward, json: { expectedSequence: 0 } })
+    try snapshot(env, "foxtrot", "1000000000", "2026-12-02T11:55:00.000Z")
+    const baselineReport = try coordinate(env)
+    const baselineObligations = try count(env, "SELECT count(*) AS n FROM monthly_payment_obligations WHERE project_id = 'foxtrot'")
+    try proposed(env, "quebec")
+    const final = try ask(env, "/quebec/monthly/2026-11/finalize", { as: steward, json: { expectedSequence: 0 } })
+    try banAccount(env, "quebec", "102")
+    try snapshot(env, "quebec", "600000000", "2026-12-02T11:55:00.000Z")
+    const report = try coordinate(env)
+    const excluded = try count(env, "SELECT count(*) AS n FROM monthly_payment_exclusions WHERE project_id = 'quebec' AND github_user_id = '102' AND enforcement_id = 'enf_quebec_moderator'")
+    const obligations = try count(env, "SELECT count(*) AS n FROM monthly_payment_obligations WHERE project_id = 'quebec'")
+    const payableGross = try count(env, "SELECT coalesce(sum(cast(gross_base AS INTEGER)), 0) AS n FROM monthly_payment_obligations WHERE project_id = 'quebec'")
+    const snapshotKept = try count(env, "SELECT count(*) AS n FROM monthly_reward_base_rows WHERE project_id = 'quebec'")
+    try proposed(env, "papa")
+    const papaFinal = try ask(env, "/papa/monthly/2026-11/finalize", { as: steward, json: { expectedSequence: 0 } })
+    try banAccount(env, "papa", "102")
+    const papaSha = views.get("papa")?.manifestSha256 ?? ""
+    try seed(env, "INSERT INTO project_enforcements (id, project_id, sequence, action, state_after, appeal_after, reason, evidence_reference, repository_github_id, repository_keys, actor_github_id, actor_github_login, system_issuer, actor_role, decision_source, before_revision, before_manifest_sha256, after_revision, after_manifest_sha256, result, created_at) VALUES (?, ?, 3, 'reinstate_accounts', 'banned', 'granted', 'appeal upheld', 'scan-1', '9001', '[\"github:9001\"]', '8', 'moderator2', NULL, 'project-moderator', 'admin-panel', 1, ?, NULL, NULL, 'no_revision_needed', '2026-12-02T00:02:00.000Z')", "enf_papa_reinstate", "papa", papaSha)
+    try seed(env, "INSERT INTO project_account_reinstatements (enforcement_id, ban_enforcement_id, github_id) VALUES (?, ?, ?)", "enf_papa_reinstate", "enf_papa_moderator", "102")
+    try snapshot(env, "papa", "1000000000", "2026-12-02T11:55:00.000Z")
+    const papaReport = try coordinate(env)
+    const papaExcluded = try count(env, "SELECT count(*) AS n FROM monthly_payment_exclusions WHERE project_id = 'papa'")
+    const papaObligations = try count(env, "SELECT count(*) AS n FROM monthly_payment_obligations WHERE project_id = 'papa' AND github_user_id = '102'")
+    try same({ baselineFinal: baselineFinal.status, baselineCreated: baselineReport.created.includes("foxtrot/2026-11"), baselineObligations, final: final.status, created: report.created.includes("quebec/2026-11"), excluded, obligations, payableGross, snapshotKept, papaFinal: papaFinal.status, papaCreated: papaReport.created.includes("papa/2026-11"), papaExcluded, papaObligations }, {
+      baselineFinal: 200, baselineCreated: true, baselineObligations: 3, final: 200, created: true, excluded: 1, obligations: 2, payableGross: 600000000, snapshotKept: 3, papaFinal: 200, papaCreated: true, papaExcluded: 0, papaObligations: 1,
+    })
+  })
+
   it.effect('An owner who turned the automatic default off is never frozen at the cutoff, unless the month is pledged in the vault that pays it, even within 24 hours of a cut, and turning the default on waits for a late cut\'s notice (spec/settlement/monthly.md, "The owner may finalize early; the coordinator freezes at the cutoff unless the default is off"; spec/settlement/monthlySettings.md, "The default starts on, and each change appends the next sequence"; spec/settlement/monthly.md, "A stored pledge in the vault that pays the month freezes it at the cutoff, never for a retired project"; spec/settlement/monthPledges.md, "Only a stored pledge above zero in the vault that pays the month counts, and never for a retired project"; spec/settlement/monthly.md, "A month with a cut freezes no earlier than 24 hours after the latest cut, unless its pledge freezes it at the cutoff"; spec/settlement/monthly.md, "Turning the automatic default on never locks a cut with less than 24 hours of notice")', () => effect {
     const { env } = try Journey
     clock.set(Date.parse("2026-12-02T12:00:00.000Z"))
