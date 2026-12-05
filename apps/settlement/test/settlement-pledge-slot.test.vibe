@@ -1,6 +1,6 @@
 // spec/settlement/monthPledges.md, "Each month keeps the read of the newest block, and a read not taken changes nothing"; spec/settlement/vaultSnapshots.md, "An ordinary vault read stores its month pledges, keeping the newest read of each month"
 import { assert, layer } from "@effect/vitest"
-import { SYSTEM_PROGRAM, address, publicKey } from "@repo/platform/chain/solana"
+import { SYSTEM_PROGRAM, address, base64Encode, publicKey } from "@repo/platform/chain/solana"
 import { webCrypto } from "@repo/platform/crypto"
 import { D1, d1 } from "@repo/platform/d1"
 import { outbound } from "@repo/platform/http"
@@ -10,6 +10,7 @@ import { migrationsDir } from "@repo/platform/testing/paths"
 import { Response } from "miniflare"
 import { accountDiscriminator } from "../src/chain/solana/accounts.ts"
 import { monthPledgeAddress, vaultAddress } from "../src/chain/solana/pda.ts"
+import { parsePeriod } from "../src/kernels/calendar.ts"
 import type { RegisteredDeployment } from "../src/vault/deployments.vibe"
 import { refreshVaultSnapshots } from "../src/vault/refresh.vibe"
 import { PaymentRpc } from "../src/vault/rpc.vibe"
@@ -57,7 +58,7 @@ function pledgeBytes(project: Uint8Array): Uint8Array {
 }
 
 function accountJson(data: Uint8Array, lamports: number) {
-  return { data: [Buffer.from(data).toString("base64"), "base64"], executable: false, lamports, owner: PROGRAM, rentEpoch: 0 }
+  return { data: [base64Encode(data), "base64"], executable: false, lamports, owner: PROGRAM, rentEpoch: 0 }
 }
 
 effect function migrated(name: string) {
@@ -83,7 +84,9 @@ layer(webCrypto, { excludeTestServices: true, timeout: "300 seconds" })((it) => 
     if (program === undefined || project === undefined) return try die(new Error("the scripted addresses did not parse"))
     const projectKey = publicKey(project)
     if (projectKey === undefined) return try die(new Error("the scripted project key did not parse"))
-    const pledgedPda = monthPledgeAddress(program, project, 202612)
+    const period = parsePeriod("2026-12")
+    if (period === undefined) return try die(new Error("the scripted period did not parse"))
+    const pledgedPda = monthPledgeAddress(program, project, period)
     const db = try migrated("settlement-pledge-slot")
     const served = try acquireRelease(promise(() => serve(async (request) => {
       const parsed = JSON.parse(await request.text()) as { id?: unknown, method?: unknown, params?: unknown } | Array<{ id?: unknown, method?: unknown, params?: unknown }>
