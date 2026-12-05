@@ -1,7 +1,7 @@
 name: Slop wanted link gated verification
 on:
   push:
-    branches: [dot-ci/slop-wanted-link-gated]
+    branches: [dot-ci/slop-wanted-link-rebase-1205]
     paths: [.github/workflows/dot-slop-wanted-link-gated.yml]
 permissions:
   contents: read
@@ -11,13 +11,13 @@ env:
   VITEST_MAX_WORKERS: '2'
 jobs:
   quick:
-    if: github.repository == 'dd12m54/slopdotcash' && github.ref == 'refs/heads/dot-ci/slop-wanted-link-gated'
+    if: github.repository == 'dd12m54/slopdotcash' && github.ref == 'refs/heads/dot-ci/slop-wanted-link-rebase-1205'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ef24fc9ce86f5638f399f7258d8f61c1abda5607
+          ref: a0cc5b9e99f51e7206c9e85994ca69254af5c19f
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
@@ -43,7 +43,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ef24fc9ce86f5638f399f7258d8f61c1abda5607
+          ref: a0cc5b9e99f51e7206c9e85994ca69254af5c19f
           persist-credentials: false
       - name: Set up repository verification tools
         uses: ./.github/actions/setup
