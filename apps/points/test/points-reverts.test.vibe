@@ -148,4 +148,51 @@ layer(webCrypto, { excludeTestServices: true, timeout: "900 seconds" })((it) => 
       flagged: ["reverted by pull request #9999 after its month froze; the owner can cut this row"],
     }))
   })
+
+  it.effect('A complete newer snapshot zeroes a reverted joint member while its month is open and keeps the standing joint credit of the other member (spec/points/journal.md, "A complete newer snapshot zeroes superseded credit inside its window"; spec/points/reverts.md, "A reverted merge and every revert earn no merge credit")', () => effect {
+    const history = try promise(() => historyText())
+    const file = try promise(() => snapshotFile())
+    const repositories = repositoriesOf(registry, {})
+    const snapshot = try decodeSnapshot(file.value)
+    const merged = snapshot.ledger.filter((event) => event.category === "merged-pull-request" && event.actor.kind === "User" && event.occurredAt >= snapshot.window.from && event.occurredAt < snapshot.window.to)
+    const first = merged[0]
+    const second = merged.find((event) => event.source.id !== first?.source.id)
+    const sources = new Set([first?.source.id, second?.source.id])
+    const paths = new Set([pullPath(first?.source.url ?? ""), pullPath(second?.source.url ?? "")])
+    const jointed: LeaderboardSnapshot = {
+      ...snapshot,
+      ledger: snapshot.ledger.map((event) => sources.has(event.source.id) && event.category === "merged-pull-request"
+        ? { ...event, id: `${event.id}:joint:slop382`, workUnitId: "wu_slop382_joint" }
+        : event),
+    }
+    const jointedDigest = try sha256Hex(JSON.stringify(jointed))
+    const store = try openStore(history, null, [])
+    try applySnapshots(store, repositories, [{ snapshot: jointed, digest: jointedDigest }], recordedAt)
+    const rows = [...store.units.values()].flatMap((entry) => [...entry.keys].flatMap((key) => {
+      const row = store.latest.get(key)
+      return row === undefined ? [] : [row]
+    })).filter((row) => row.award.amount > 0 && row.award.category === "merged-pull-request" && sources.has(row.award.sourceId))
+    const victim = rows.find((row) => row.award.sourceId === first?.source.id)
+    const sibling = rows.find((row) => row.award.sourceId === second?.source.id)
+    const reverted: LeaderboardSnapshot = {
+      ...jointed,
+      generatedAt: "2026-10-02T00:00:00.000Z",
+      ledger: jointed.ledger.filter((event) => !paths.has(pullPath(event.source.url))),
+      valueAssessmentCoverage: [
+        { pullRequestId: first?.source.id ?? "", repository: first?.repository ?? "", pullRequestNumber: first?.source.number ?? 0, status: "reverted", recordDigest: null, revertedBy: 9999 },
+        { pullRequestId: second?.source.id ?? "", repository: second?.repository ?? "", pullRequestNumber: second?.source.number ?? 0, status: "incomplete", recordDigest: null },
+      ],
+    }
+    const revertedDigest = try sha256Hex(JSON.stringify(reverted))
+    try applySnapshots(store, repositories, [{ snapshot: reverted, digest: revertedDigest }], recordedAt)
+    try Effect.try(() => assert.deepStrictEqual({
+      found: first !== undefined && second !== undefined && victim !== undefined && sibling !== undefined,
+      victimAmount: store.latest.get(victim?.award.key ?? "")?.award.amount,
+      siblingAmount: store.latest.get(sibling?.award.key ?? "")?.award.amount,
+    }, {
+      found: true,
+      victimAmount: 0,
+      siblingAmount: sibling?.award.amount,
+    }))
+  })
 })
