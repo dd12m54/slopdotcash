@@ -28,6 +28,11 @@ jobs:
           pnpm install --frozen-lockfile --ignore-scripts
           pnpm rebuild esbuild workerd
           pnpm run prepare
+      - name: Install the project's pinned local test node
+        uses: foundry-rs/foundry-toolchain@908c540300062bd5a7e473851cdb4282204cee09
+        with:
+          version: v1.7.1
+          cache: false
       - name: Install Chromium
         run: pnpm exec playwright install --with-deps --only-shell chromium
       - name: Observe pagination through actual browser history
