@@ -32,6 +32,7 @@ service Ledgers {
   readonly outcomes: D1Database
   readonly wallets: D1Database
   readonly modes: D1Database
+  readonly holds: D1Database
 }
 
 interface World {
@@ -39,7 +40,7 @@ interface World {
   readonly banned: Set<string>
 }
 
-const bindings = ["FILING", "OUTCOMES", "WALLETS", "MODES"] as const
+const bindings = ["FILING", "OUTCOMES", "WALLETS", "MODES", "HOLDS"] as const
 
 effect function migrated(mf: ReturnType<typeof startWorker>, binding: string) {
   const applied = try promise(() => migrate(mf, binding, migrationsDir))
@@ -55,6 +56,7 @@ const Started = Layer.effect(Ledgers, effect {
     outcomes: try migrated(mf, "OUTCOMES"),
     wallets: try migrated(mf, "WALLETS"),
     modes: try migrated(mf, "MODES"),
+    holds: try migrated(mf, "HOLDS"),
   }
 })
 
@@ -339,6 +341,42 @@ layer(Started, { excludeTestServices: true, timeout: "300 seconds" })((it) => {
       dryRun: { status: "ran", filed: [{ period: "2026-11", epoch: 0, rows: 1, leafCount: 0 }] },
       modes: [{ period: "2026-11", mode: "dry_run" }],
       posts: 0,
+    })
+  })
+
+  it.effect('The earliest unlifted hold zeroes later accruals until lifted, and filed held records never change (spec/settlement/referralHolds.md, "An operator hold zeroes a project\'s later accruals until its single lift, and no hold is ever deleted"; spec/settlement/referralAccrual.md, "A complete immutable source snapshot is filed in ordinal-month order")', () => effect {
+    const { holds: db } = try Ledgers
+    const facts = world()
+    facts.attributions.push(attribution("h411base", "4111"), attribution("h411held", "4112"))
+    try registerProject(db, "h411held")
+    try promise(() => db.prepare("INSERT INTO referral_holds (id, project_id, reason, actor_github_id, actor_github_login, created_at) VALUES ('rhold_h411-late', 'h411held', 'Later hold reason', '9', 'operator', '2026-10-31T00:00:00.000Z')").run())
+    try promise(() => db.prepare("INSERT INTO referral_holds (id, project_id, reason, actor_github_id, actor_github_login, created_at) VALUES ('rhold_h411-early', 'h411held', 'Earliest hold reason', '9', 'operator', '2026-10-30T00:00:00.000Z')").run())
+    try pay(db, { obligation: "obl-h411-base", project: "h411base", gross: "1000000", paidAt: "2026-11-10T00:00:00.000Z" })
+    try pay(db, { obligation: "obl-h411-nov", project: "h411held", gross: "1000000", paidAt: "2026-11-11T00:00:00.000Z" })
+    try run(db, settableClock(at("2026-12-02T00:00:00.000Z")), facts)
+    const november = try rowsOf(db, "SELECT obligation_id, outcome, accrued_base, reason FROM referral_accruals ORDER BY rowid")
+    try promise(() => db.prepare("UPDATE referral_holds SET lifted_at = '2026-12-03T00:00:00.000Z', lift_reason = 'lifted early' WHERE id = 'rhold_h411-early'").run())
+    try pay(db, { obligation: "obl-h411-dec", project: "h411held", gross: "1000000", paidAt: "2026-12-05T00:00:00.000Z" })
+    try run(db, settableClock(at("2027-01-02T00:00:00.000Z")), facts)
+    const december = try rowsOf(db, "SELECT obligation_id, outcome, accrued_base, reason FROM referral_accruals WHERE obligation_id = 'obl-h411-dec'")
+    try promise(() => db.prepare("UPDATE referral_holds SET lifted_at = '2027-01-03T00:00:00.000Z', lift_reason = 'lifted late' WHERE id = 'rhold_h411-late'").run())
+    try pay(db, { obligation: "obl-h411-jan", project: "h411held", gross: "1000000", paidAt: "2027-01-05T00:00:00.000Z" })
+    try run(db, settableClock(at("2027-02-02T00:00:00.000Z")), facts)
+    const all = try rowsOf(db, "SELECT obligation_id, outcome, accrued_base, reason FROM referral_accruals ORDER BY rowid")
+    try same({ november, december, all }, {
+      november: [
+        { obligation_id: "obl-h411-base", outcome: "accrued", accrued_base: "3000000000000000000", reason: null },
+        { obligation_id: "obl-h411-nov", outcome: "held", accrued_base: "0", reason: "rhold_h411-early: Earliest hold reason" },
+      ],
+      december: [
+        { obligation_id: "obl-h411-dec", outcome: "held", accrued_base: "0", reason: "rhold_h411-late: Later hold reason" },
+      ],
+      all: [
+        { obligation_id: "obl-h411-base", outcome: "accrued", accrued_base: "3000000000000000000", reason: null },
+        { obligation_id: "obl-h411-nov", outcome: "held", accrued_base: "0", reason: "rhold_h411-early: Earliest hold reason" },
+        { obligation_id: "obl-h411-dec", outcome: "held", accrued_base: "0", reason: "rhold_h411-late: Later hold reason" },
+        { obligation_id: "obl-h411-jan", outcome: "accrued", accrued_base: "3000000000000000000", reason: null },
+      ],
     })
   })
 })
