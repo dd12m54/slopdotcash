@@ -785,6 +785,60 @@ layer(Layer.mergeAll(Layer.provideMerge(Started, Layer.merge(webCrypto, NodeServ
     })
   })
 
+  it.effect('A replacement whose three-times cap exceeds the absolute ceiling stops at the ceiling (spec/settlement/feeReplacement.md, "Each step raises both fee fields by at least 10% and at most 25%, within three times the original and the absolute ceiling"; spec/settlement/keeperLifecycle.md, "An unmined send is replaced only by fee, same nonce and content, after activation")', () => effect {
+    const { escrow, clock, vault } = try Bench
+    const id = try award(408n, 0xa408n, 5_000n)
+    try bind(408n, escrow.roles.owner)
+    try finalize()
+    try promise(() => escrow.chain.rpc("evm_setAutomine", [false]))
+    try promise(() => escrow.chain.setNextBaseFee(2_000_000_000n))
+    try promise(() => escrow.chain.mine())
+    const text = try operatorConfig(escrow.chain.url)
+    const first = try keeperRun(text)
+    const original = (try gasRows()).at(-1)
+    const steps: Array<string | undefined> = []
+    for (let step = 0; step < 6; step += 1) {
+      clock.advance(601_000)
+      try promise(() => escrow.chain.setNextBaseFee(20_000_000_000n))
+      try promise(() => escrow.chain.mine())
+      const run = try keeperRun(text)
+      steps.push(outcomeOf(run, id)?.error ?? outcomeOf(run, id)?.state)
+    }
+    const record = try journal(recordOf(`fee-bump:${original?.transaction_id ?? ""}`))
+    const replacements = (record as { readonly replacements: ReadonlyArray<{ readonly rawTransaction: string }> } | undefined)?.replacements ?? []
+    const stored = try journal(recordOf(`keeper:pay:${fingerprintOf([escrow.chainId.toString(), vault.toLowerCase(), id.toLowerCase()])}`))
+    const originalFee = readSignedType2(((stored as { readonly rawTransaction?: string } | undefined)?.rawTransaction ?? "0x") as never)?.request.maxFeePerGas
+    const maxFees = replacements.map((item) => readSignedType2(item.rawTransaction as never)?.request.maxFeePerGas ?? 0n)
+    const priorityFees = replacements.map((item) => readSignedType2(item.rawTransaction as never)?.request.maxPriorityFeePerGas ?? 0n)
+    try promise(() => escrow.chain.rpc("evm_setAutomine", [true]))
+    try promise(() => escrow.chain.setNextBaseFee(1_000_000n))
+    try settled()
+    try keeperRun(text)
+    try settled()
+    try same({
+      first: outcomeOf(first, id)?.state,
+      originalFee,
+      replaced: replacements.length,
+      maxFees,
+      priorityFees,
+      ceilingHeld: maxFees.every((fee) => fee <= 10_000_000_000n),
+      bounded: maxFees.every((fee, index) => {
+        const previous = index === 0 ? originalFee ?? fee : maxFees[index - 1] ?? fee
+        return fee * 100n >= previous * 110n && (fee - 1n) * 100n < previous * 125n
+      }),
+      steps: steps.at(-1),
+    }, {
+      first: "submitted",
+      originalFee: 4_001_000_000n,
+      replaced: 4,
+      maxFees: [5_001_250_000n, 6_251_562_500n, 7_814_453_125n, 9_768_066_407n],
+      priorityFees: [1_250_000n, 1_562_500n, 1_953_125n, 2_441_407n],
+      ceilingHeld: true,
+      bounded: true,
+      steps: "Fee replacement cap reached; journaled attempts wait for a lower network fee",
+    })
+  })
+
   it.effect('A month another keeper finished stays incomplete until this keeper\'s journaled nonces finalize (spec/settlement/monthlySettlement.md, "On EVM each monthly call examines at most 16 proven leaves from a cursor that passes a leaf only once it is finalized"; spec/settlement/monthlyCommitment.md, "A retained V1 authorization of the same frozen month may win on EVM"; spec/settlement/monthlyCommitment.md, "An admitted month stays resumable after opt-out or the window closes")', () => effect {
     const { escrow, reserveVault, legacyVault } = try Bench
     const period = try monthOpen()
