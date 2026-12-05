@@ -877,14 +877,14 @@ it("opens a shared wanted item link even when its item is past the first ten", a
 
 // spec/frontend/requests.md, "Loading, empty, stale, denied, invalid and unavailable remain distinct"
 it("observes Suggested work while its public wanted list is still loading", async () => {
-  const project: Listed = { id: "j4-wanted-pending", tier: "community", repositoryId: 1488 };
+  const { primary } = await publishPoints();
+  const project: Listed = { id: primary.projectId, tier: "community", repositoryId: 1488 };
   const endpoint = `/api/v1/projects/${project.id}/wanted`;
   const title = "Document local setup";
-  await site.published();
   await list(project);
   await site.sql(
     "INSERT INTO wanted_items(project_id,number,repository,title,description,state,created_at,created_by) VALUES(?,?,?,?,?,'open',?,?)",
-    project.id, 1, `${steward.login}/${project.id}`, title, "Explain how to run the example.", new Date().toISOString(), String(steward.id),
+    project.id, 1, primary.id, title, "Explain how to run the example.", new Date().toISOString(), String(steward.id),
   );
   await site.hold("GET", endpoint);
   try {
