@@ -621,4 +621,26 @@ layer(Layer.merge(Started, webCrypto), { excludeTestServices: true, timeout: "30
       })
     }
   })
+
+  it.effect(`slop-429 probe: a raise above the proposal spends only slack freed by a cut and the month total never exceeds its pool (spec/settlement/monthly.md, "Only a current owner, steward or repository administrator changes another recipient's amount")`, () => effect {
+    const { env } = try Journey
+    clock.set(Date.parse("2026-12-02T12:00:00.000Z"))
+    try proposed(env, "echo")
+    const before = try ask(env, "/echo/monthly/2026-11", { as: steward })
+    const allocationsOf = (answer: Answer) => (field(answer.body, "proposal", "allocations") as ReadonlyArray<unknown>).map((row) => [field(row, "githubUserId"), field(row, "grossBase")])
+    const baseline = allocationsOf(before)
+    const cut = try ask(env, "/echo/monthly/2026-11/allocations", { as: steward, json: { githubUserId: "101", grossBase: "400000000", expectedSequence: 0, reason: "Half of the reviewed work was reverted upstream." } })
+    const raised = try ask(env, "/echo/monthly/2026-11/allocations", { as: steward, json: { githubUserId: "102", grossBase: "500000000", expectedSequence: 1 } })
+    const beyond = try ask(env, "/echo/monthly/2026-11/allocations", { as: steward, json: { githubUserId: "102", grossBase: "500000001", expectedSequence: 2 } })
+    const restore = try ask(env, "/echo/monthly/2026-11/allocations", { as: steward, json: { githubUserId: "101", grossBase: "500000000", expectedSequence: 2 } })
+    const after = try ask(env, "/echo/monthly/2026-11", { as: steward })
+    const allocations = allocationsOf(after)
+    const total = allocations.reduce((sum, row) => sum + BigInt(String(row[1])), 0n)
+    try same({ baseline, cut: cut.status, raised: raised.status, beyond: errorOf(beyond), restore: errorOf(restore), allocations, total: total.toString(), cap: field(after.body, "proposal", "capBase") }, {
+      baseline: [["77", "100000000"], ["101", "500000000"], ["102", "400000000"]],
+      cut: 200, raised: 200, beyond: [400, "invalid_allocation"], restore: [400, "invalid_allocation"],
+      allocations: [["77", "100000000"], ["101", "400000000"], ["102", "500000000"]],
+      total: "1000000000", cap: "1000000000",
+    })
+  })
 })
