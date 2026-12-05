@@ -806,4 +806,59 @@ layer(Layer.mergeAll(Started, webCrypto), { excludeTestServices: true, timeout: 
       afterRelease: [["clear-pool", "2026-12-02T12:00:00.000Z"], ["held-pool", "2026-12-10T12:00:00.000Z"], ["stuck-pool", "2026-12-28T00:00:00.000Z"]],
     })
   })
+  it.effect('An excluded decider earns no maintainer weight, a month whose deciders are all excluded keeps the whole amount with contributors, and an exclusion ending this month no longer excludes (spec/settlement/maintainerShare.md, "The share is a floor of the monthly amount and is split by decisions with ties to the lower account"; spec/settlement/payoutExclusions.md, "Participation and recognition never weigh, and an exclusion removes only its actor")', () => effect {
+    const { env } = try Journey
+    const anna = person(11, "anna")
+    const cara = person(13, "cara")
+    const dana = person(41, "dana")
+    const erin = person(42, "erin")
+    const base = try registered(env, "probe423base", "1000", {}, { authority: { repositoryId: 4231, repositoryNodeId: "R_probe423base" }, reward: { maintainerShare: 2000, payoutExclusions: [{ actorId: "13", nodeId: btoa("04:User13"), login: "cara", relationship: "owner", fromCycle: "2026-11", untilCycle: null }] }, repositories: [{ id: "acme/probe423base" }] })
+    const all = try registered(env, "probe423all", "1000", {}, { authority: { repositoryId: 4232, repositoryNodeId: "R_probe423all" }, reward: { maintainerShare: 2000, payoutExclusions: [{ actorId: "11", nodeId: btoa("04:User11"), login: "anna", relationship: "owner", fromCycle: "2026-11", untilCycle: null }, { actorId: "13", nodeId: btoa("04:User13"), login: "cara", relationship: "related-party", fromCycle: "2026-11", untilCycle: null }] }, repositories: [{ id: "acme/probe423all" }] })
+    const until = try registered(env, "probe423until", "1000", {}, { authority: { repositoryId: 4233, repositoryNodeId: "R_probe423until" }, reward: { maintainerShare: 2000, payoutExclusions: [{ actorId: "41", nodeId: btoa("04:User41"), login: "dana", relationship: "owner", fromCycle: "2026-10", untilCycle: "2026-11" }, { actorId: "42", nodeId: btoa("04:User42"), login: "erin", relationship: "owner", fromCycle: "2026-11", untilCycle: null }] }, repositories: [{ id: "acme/probe423until" }] })
+    const ledgers = try ledgersOf({
+      probe423base: [{ githubId: "1001", login: "first", points: 1 }],
+      probe423all: [{ githubId: "1001", login: "first", points: 1 }, { githubId: "1002", login: "second", points: 3 }],
+      probe423until: [{ githubId: "1001", login: "first", points: 1 }],
+    })
+    const answer: Answer = (variables) => {
+      if (variables.name === "probe423base") return page("R_probe423base", null, [pull(1, "2026-11-05T10:00:00.000Z", { mergedBy: cara }), pull(2, "2026-11-06T10:00:00.000Z", { mergedBy: anna })])
+      if (variables.name === "probe423all") return page("R_probe423all", null, [pull(1, "2026-11-05T10:00:00.000Z", { mergedBy: anna }), pull(2, "2026-11-06T10:00:00.000Z", { mergedBy: cara })])
+      if (variables.name === "probe423until") return page("R_probe423until", null, [pull(1, "2026-11-05T10:00:00.000Z", { mergedBy: dana }), pull(2, "2026-11-06T10:00:00.000Z", { mergedBy: erin })])
+      return { errors: [{ type: "NOT_FOUND", message: "unexpected page" }] }
+    }
+    appKey = (try Effect.try(() => githubFake())).app.privateKeyPem
+    provide services(env, [base, all, until], ledgers, answer) {
+      try proposeMonth(["--cycle", "2026-11"])
+      const baseShare = try maintainerShareOf(env, "probe423base")
+      const baseShareRows = try maintainerShareRowsOf(env, "probe423base")
+      const baseRows = try proposedRows(env, "probe423base")
+      const allShare = try maintainerShareOf(env, "probe423all")
+      const allShareRows = try maintainerShareRowsOf(env, "probe423all")
+      const allRows = try proposedRows(env, "probe423all")
+      const untilShare = try maintainerShareOf(env, "probe423until")
+      const untilShareRows = try maintainerShareRowsOf(env, "probe423until")
+      const untilRows = try proposedRows(env, "probe423until")
+      try same({
+        baseShare: baseShare.map((row) => [row.basis_points, row.pool_base]),
+        baseShareRows,
+        baseRows: baseRows.map((row) => [row.github_user_id, row.gross_base]),
+        allShare: allShare.map((row) => [row.basis_points, row.pool_base]),
+        allShareRows,
+        allRows: allRows.map((row) => [row.github_user_id, row.gross_base]),
+        untilShare: untilShare.map((row) => [row.basis_points, row.pool_base]),
+        untilShareRows,
+        untilRows: untilRows.map((row) => [row.github_user_id, row.gross_base]),
+      }, {
+        baseShare: [[2000, "200"]],
+        baseShareRows: [{ github_user_id: "11", github_login: "anna", decisions: 1, gross_base: "200" }],
+        baseRows: [["1001", "800"], ["11", "200"]],
+        allShare: [[2000, "0"]],
+        allShareRows: [],
+        allRows: [["1001", "250"], ["1002", "750"]],
+        untilShare: [[2000, "200"]],
+        untilShareRows: [{ github_user_id: "41", github_login: "dana", decisions: 1, gross_base: "200" }],
+        untilRows: [["1001", "800"], ["41", "200"]],
+      })
+    }
+  })
 })
