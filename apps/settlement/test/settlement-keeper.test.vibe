@@ -856,6 +856,56 @@ layer(Layer.mergeAll(Layer.provideMerge(Started, Layer.merge(webCrypto, NodeServ
       },
     })
   })
+  it.effect('A live legacy monthly attempt is rebroadcast and no version 2 root is signed until the legacy month settles (spec/settlement/executorJournal.md, "A step has at most one live attempt, and only a finalized revert frees its key for new bytes"; spec/settlement/monthlyCommitment.md, "A retained V1 authorization of the same frozen month may win on EVM")', () => effect {
+    const { escrow, reserveVault } = try Bench
+    const period = try monthOpen()
+    const month = { projectId: reserveProject, vault: reserveVault, period, snapshot: word(0x5a03n), entries: [{ actor: 401n, gross: 100n, sourceDigest: word(0xc401n) }, { actor: 402n, gross: 200n, sourceDigest: word(0xc402n) }] } satisfies MonthPlan
+    const legacyRoot = try Effect.try(() => allocationRoot(month.entries))
+    const legacyDigest = try Effect.try(() => monthlyDigest({ chainId: escrow.chainId, vault: month.vault }, period, legacyRoot))
+    const legacySignature = try signedBy(escrow.roles.authority, legacyDigest)
+    const total = month.entries.reduce((sum, entry) => sum + entry.gross, 0n)
+    const legacyPlan = { ...planOf(month, legacyRoot, legacyDigest, total), deployment: { vault: month.vault, asset: escrow.dollar, identityAuthority: try lower(escrow.roles.authority.address) } }
+    try publish(month, { plan: legacyPlan, signatureHex: legacySignature })
+    const text = try operatorConfig(escrow.chain.url, {}, undefined, { projectId: reserveProject, firstPeriod: period })
+    try automine(false)
+    const legacyRun = try keeperRun(text)
+    const legacyId = legacyRun.results.find((result) => result.projectId === reserveProject && result.operation === `monthly:${formatPeriod(period)}`)?.transactionId
+    const legacyKey = `monthly:base-mainnet:${month.vault}:${formatPeriod(period)}`
+    const v2Key = `monthly:v2:base-mainnet:${month.vault}:${formatPeriod(period)}`
+    const tree = try Effect.try(() => sumTree(month.entries))
+    const sequence = decodeUint(try promise(() => escrow.call(month.vault, SOURCE_SEQUENCE_CALL)), U256_MAX)
+    if (sequence === undefined) return try die(new Error("the vault answered a malformed source sequence"))
+    const reservation = { allocationDigest: month.snapshot, allocationRoot: tree.root.hash, wholeGross: tree.root.total, remainingGross: tree.root.total, count: month.entries.length, sourceSequence: sequence }
+    const digest = try Effect.try(() => monthlyReserveDigest({ chainId: escrow.chainId, vault: month.vault }, period, reservation))
+    const signatureHex = try signedBy(escrow.roles.authority, digest)
+    const evmReservation = { version: 2, allocationDigest: month.snapshot, allocationRoot: tree.root.hash, wholeGross: tree.root.total.toString(), remainingGross: tree.root.total.toString(), count: month.entries.length, sourceSequence: sequence.toString() }
+    const plan = { ...planOf(month, tree.root.hash, digest, tree.root.total), deployment: { vault: month.vault, asset: escrow.dollar, identityAuthority: try lower(escrow.roles.authority.address) }, evmReservation }
+    try publish(month, { plan, signatureHex, legacyAuthorization: { plan: legacyPlan, signatureHex: legacySignature } })
+    const upgraded = try keeperRun(text)
+    const upgradedId = upgraded.results.find((result) => result.projectId === reserveProject && result.operation === `monthly:${formatPeriod(period)}`)?.transactionId
+    const v2Attempt = try journal(inTransaction((tx) => readAttempt(tx, v2Key)))
+    const legacyAttempt = try journal(inTransaction((tx) => readAttempt(tx, legacyKey)))
+    try automine(true)
+    try promise(() => escrow.chain.mine())
+    try finalize()
+    const settledRun = monthAnswer(try keeperRun(text), reserveProject, period)
+    const v2After = try journal(inTransaction((tx) => readAttempt(tx, v2Key)))
+    try same({
+      legacy: typeof legacyId === "string",
+      upgraded: upgradedId === legacyId,
+      v2Attempt: v2Attempt === undefined || v2Attempt === null,
+      legacyAttempt: legacyAttempt !== undefined && legacyAttempt !== null && legacyAttempt.transactionId === legacyId,
+      settled: settledRun,
+      v2After: v2After === undefined || v2After === null,
+    }, {
+      legacy: true,
+      upgraded: true,
+      v2Attempt: true,
+      legacyAttempt: true,
+      settled: { state: "execution-checked", alreadyCommitted: true, complete: true, error: undefined },
+      v2After: true,
+    })
+  })
 })
 
 interface FakeAccount {
