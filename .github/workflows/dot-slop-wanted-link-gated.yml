@@ -13,7 +13,7 @@ jobs:
   quick:
     if: github.repository == 'dd12m54/slopdotcash' && github.ref == 'refs/heads/dot-ci/slop-wanted-link-gated'
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -30,8 +30,8 @@ jobs:
           pnpm install --frozen-lockfile --ignore-scripts
           pnpm rebuild esbuild workerd
           pnpm run prepare
-      - name: Lint the three changed files
-        run: pnpm exec eslint packages/frontend/src/platform/hashScroll.ts packages/frontend/src/screens/projects/ProjectWork.tsx packages/frontend/test/frontend-ui-public.browser.test.tsx
+      - name: Run repository lint with its typecheck prerequisites
+        run: pnpm all '//#lint:js' --concurrency=3
       - name: Install Chromium
         run: pnpm exec playwright install --with-deps --only-shell chromium
       - name: Confirm the wanted link in the actual app
