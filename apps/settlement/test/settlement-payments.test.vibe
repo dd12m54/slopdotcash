@@ -599,6 +599,31 @@ layer(Layer.merge(Started, webCrypto), { excludeTestServices: true, timeout: "90
     })
   })
 
+  it.effect('A finalized payout to a wallet authorized before a later wallet replaced it is paid at once, never held (spec/settlement/paymentInvestigation.md, "Wallet authorizations are append-only history"; spec/settlement/paymentInvestigation.md, "A matching finalized payout is paid if its destination is authorized, otherwise held for investigation"; spec/settlement/paymentInvestigation.md, "Paid needs an authorized destination and every outcome keeps the finalized payout")', () => effect {
+    const { escrow } = try Journey
+    const { vault, deployment } = try opened(21n, escrow.roles.owner.address)
+    try promise(() => escrow.fund(vault, 100_000_000n, escrow.roles.donor.address))
+    const formerWallet = try address(escrow.roles.donor.address)
+    const recipient = try address(escrow.roles.recipient.address)
+    const firstDigest = try authorize("42", formerWallet, "claim-42-a", null)
+    const award = try committed(vault, 0x2101n, 42n, 5_000_000n)
+    const reserved = outcomeOf(try indexed(deployment, "reserved", award.receipt.transactionHash, award.index, award.id))
+    try bound(vault, 42n, formerWallet, 0n, firstDigest)
+    try authorize("42", recipient, "claim-42-b", "claim-42-a")
+    const payout = try paid(vault, award.id, 1n)
+    const first = outcomeOf(try indexed(deployment, "paid", payout.receipt.transactionHash, payout.index, award.id))
+    const phase = try phaseOf(deployment, award.id)
+    const replayed = outcomeOf(try indexed(deployment, "paid", payout.receipt.transactionHash, payout.index, award.id))
+    const stored = try shell(rows(Schema.Struct({ state: Schema.String, paid_transaction: Schema.NullOr(Schema.String) }), sql`SELECT state, paid_transaction FROM payment_obligations WHERE id = ${award.id}`))
+    try same({ reserved, first, phase, replayed, stored }, {
+      reserved: "Recorded",
+      first: "Recorded",
+      phase: { investigation: "Paid", payment: "Paid", queue: "Indexed" },
+      replayed: "Replayed",
+      stored: [{ state: "paid", paid_transaction: payout.receipt.transactionHash.toLowerCase() }],
+    })
+  })
+
   it.effect('Amounts and fees: the ordinary fee is ceil(gross / 50), a 1-unit award reserves a zero net, an 18-decimal award above 2^53 base units reserves and projects like any other, and a finalized reservation carrying the legacy floor fee is held, never recorded (spec/settlement/payment.md, "A reserved vault accepts an exact canonical scanner event"; spec/settlement/money.md, "The legacy floor fee is exactly one base unit below the ordinary fee when 50 does not divide the gross, and equal to it otherwise"; spec/settlement/vault.md, "Reservations require the complete amount and never consume another reserve"; spec/settlement/paymentInvestigation.md, "Paid needs an authorized destination and every outcome keeps the finalized payout")', () => effect {
     const { escrow } = try Journey
     const { vault, deployment } = try opened(12n, escrow.roles.owner.address)
