@@ -321,4 +321,40 @@ layer(Started, { excludeTestServices: true, timeout: "120 seconds" })((it) => {
       ])
     }
   })
+  it.effect('Probe page boundary, two deposits in one transaction, and an overtaken finish (spec/settlement/solanaVaultDeposits.md, "A run reads newest first below the interval it resumes and above the covered position"; spec/settlement/solanaVaultDeposits.md, "Rules")', () => effect {
+    const world = try World
+    const probeVault = { ...solanaVault, projectId: "acme-solana-probe" }
+    const probeKey = { projectId: "acme-solana-probe", network: "solana-mainnet", chain: "solana", vault: PROJECT } satisfies DepositKey
+    const history: Listed[] = []
+    for (let serial = 40; serial < 65; serial++) history.push(try solanaTransaction(serial, [serial === 40 ? depositCall(PROJECT, 7_000_000n) : unrelated], () => []))
+    const signature = (serial: number) => history[serial - 40]?.signature ?? ""
+    const asked: string[] = []
+    const url = try world.serve(rpcServer(solanaAnswer(history, new Set(), GENESIS), asked))
+    provide try shell(url, GENESIS) {
+      const first = try recordRegistryDeposits([probeVault], "ordinary")
+      try same([first?.recorded, first?.failures.map((failure) => failure.error), try storedSolanaCursor(probeKey)], [1, [], { position: null, pendingTop: signature(64), resumeBefore: signature(40) }])
+      const second = try recordRegistryDeposits([probeVault], "ordinary")
+      try same([second?.recorded, try storedSolanaCursor(probeKey)], [0, { position: signature(64), pendingTop: null, resumeBefore: null }])
+      const twoDeposits = try solanaTransaction(70, [depositCall(PROJECT, 1_000_000n), depositCall(PROJECT, 2_000_000n)], () => [])
+      history.push(twoDeposits)
+      const third = try recordRegistryDeposits([probeVault], "ordinary")
+      const again = try recordRegistryDeposits([probeVault], "ordinary")
+      try same([third?.recorded, again?.recorded], [2, 0])
+      const late = try solanaTransaction(80, [depositCall(PROJECT, 3_000_000n)], () => [])
+      const stale = try openSolanaDeposits(probeKey, 25)
+      try stale.start(1, "payments-worker", try stale.cursor(), [late.signature])
+      history.push(late)
+      const fourth = try recordRegistryDeposits([probeVault], "ordinary")
+      try same([fourth?.recorded, try storedSolanaCursor(probeKey)], [1, { position: late.signature, pendingTop: null, resumeBefore: null }])
+      try stale.finish(1, "payments-worker")
+      try same(try storedSolanaCursor(probeKey), { position: late.signature, pendingTop: null, resumeBefore: null })
+      const recorded = try recordedOf("acme-solana-probe")
+      try same(recorded.map((row) => [row.transaction_id, row.event_index, row.amount]), [
+        [signature(40), 0, "7000000"],
+        [twoDeposits.signature, 0, "1000000"],
+        [twoDeposits.signature, 1, "2000000"],
+        [late.signature, 0, "3000000"],
+      ])
+    }
+  })
 })
