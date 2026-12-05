@@ -414,4 +414,36 @@ layer(Started, { excludeTestServices: true, timeout: "240 seconds" })((it) => {
       ]],
     }))
   })
+
+  it.effect(`A second deposit after the item is decided kept_due is refused and refunded while the first deposit keeps (spec/fees/submissionFeeDeposits.md, "A deposit pays its pull request only when it meets every term, and only one deposit pays it")`, () => effect {
+    const { ledger } = try World
+    try ask(41, 41)
+    deposit(ledger, { id: 41n, item: item(41), token: usdg, amount: 2_000_000n, keptTo: wallet, block: 80 })
+    heads(ledger, 84, 82)
+    try runOnce()
+    const baseline = try seen()
+    try Effect.try(() => assert.deepStrictEqual({
+      first: baseline.deposits.find((row) => row.deposit_id === 41),
+      pull: baseline.paid.find((row) => row.key === "pull:41"),
+    }, {
+      first: { deposit_id: 41, accepted: 1, reject_reason: null, state: "open", final: 1, amount: "2000000" },
+      pull: { key: "pull:41", paid_deposit_id: 41, outcome: null },
+    }))
+    try write(dueOutcome({ repositoryId: 900, pullNumber: 41 }, "kept_due", "2026-11-25T00:00:00.000Z"))
+    deposit(ledger, { id: 42n, item: item(41), token: usdg, amount: 2_000_000n, keptTo: wallet, block: 85 })
+    heads(ledger, 88, 86)
+    const second = try runOnce()
+    const after = try seen()
+    try Effect.try(() => assert.deepStrictEqual({
+      secondDeposit: after.deposits.find((row) => row.deposit_id === 42),
+      firstDeposit: after.deposits.find((row) => row.deposit_id === 41),
+      pull: after.paid.find((row) => row.key === "pull:41"),
+      planned: second.planned.filter((entry) => entry.id === 41 || entry.id === 42),
+    }, {
+      secondDeposit: { deposit_id: 42, accepted: 0, reject_reason: "item_already_paid", state: "refund_due", final: 1, amount: "2000000" },
+      firstDeposit: { deposit_id: 41, accepted: 1, reject_reason: null, state: "kept_due", final: 1, amount: "2000000" },
+      pull: { key: "pull:41", paid_deposit_id: 41, outcome: "kept_due" },
+      planned: [{ id: 41, refund: false }, { id: 42, refund: true }],
+    }))
+  })
 })
