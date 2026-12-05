@@ -42,6 +42,10 @@ jobs:
         run: |
           git apply .dot-ci/wanted-code.patch
           pnpm --filter @repo/frontend run test:browser test/frontend-ui-public.browser.test.tsx -t 'shared wanted link after'
+      - name: Install the video encoder
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
       - name: Encode before and after MP4
         run: |
           for stage in before after; do
