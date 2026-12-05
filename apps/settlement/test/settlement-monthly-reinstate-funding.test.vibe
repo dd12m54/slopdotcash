@@ -102,7 +102,7 @@ effect function banAccount(env: Env, projectId: string, githubId: string) {
 
 effect function reinstateAccount(env: Env, projectId: string, githubId: string) {
   const manifestSha256 = views.get(projectId)?.manifestSha256 ?? ""
-  try seed(env, "INSERT INTO project_enforcements (id, project_id, sequence, action, state_after, appeal_after, reason, evidence_reference, repository_github_id, repository_keys, actor_github_id, actor_github_login, system_issuer, actor_role, decision_source, before_revision, before_manifest_sha256, after_revision, after_manifest_sha256, result, created_at) VALUES (?, ?, 3, 'reinstate_accounts', 'banned', 'granted', 'appeal granted', 'appeal-1', '9001', '[\"github:9001\"]', '8', 'moderator2', NULL, 'project-moderator', 'account-request', 1, ?, NULL, NULL, 'no_revision_needed', '2026-12-02T00:02:00.000Z')", `enf_${projectId}_reinstate`, projectId, manifestSha256)
+  try seed(env, "INSERT INTO project_enforcements (id, project_id, sequence, action, state_after, appeal_after, reason, evidence_reference, repository_github_id, repository_keys, actor_github_id, actor_github_login, system_issuer, actor_role, decision_source, before_revision, before_manifest_sha256, after_revision, after_manifest_sha256, result, created_at) VALUES (?, ?, 3, 'reinstate_accounts', 'banned', 'granted', 'appeal granted', 'appeal-1', '9001', '[\"github:9001\"]', '8', 'moderator2', NULL, 'project-moderator', 'admin-panel', 1, ?, NULL, NULL, 'no_revision_needed', '2026-12-02T00:02:00.000Z')", `enf_${projectId}_reinstate`, projectId, manifestSha256)
   try seed(env, "INSERT INTO project_account_reinstatements (enforcement_id, ban_enforcement_id, github_id) VALUES (?, ?, ?)", `enf_${projectId}_reinstate`, `enf_${projectId}_moderator`, githubId)
 }
 
