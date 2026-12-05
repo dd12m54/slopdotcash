@@ -1,0 +1,40 @@
+import { assert, it } from "@effect/vitest"
+import { slopFeeBase, slopFeeDueAt } from "@repo/backend/client"
+
+const first = { effectiveAt: "2026-12-02T00:00:00.000Z", slopPerUsd: "75" }
+const second = { effectiveAt: "2026-12-03T00:00:00.000Z", slopPerUsd: "80" }
+const third = { effectiveAt: "2026-12-06T00:00:00.000Z", slopPerUsd: "70" }
+const at75 = "75000000000000000000"
+const at80 = "80000000000000000000"
+const at70 = "70000000000000000000"
+
+it.effect('The SLOP amount due is the lower of the rate in force and the previous rate inside its 48 hours, rounded half up to two significant digits (spec/backend/submissionFeeTerms.md, "A SLOP rate is in force from its own hour, and the previous one still counts for 48 hours")', () => effect {
+  try Effect.try(() => assert.deepStrictEqual(
+    {
+      baseline: slopFeeDueAt("2000000", [first], "2026-12-02T01:00:00.000Z"),
+      beforeFirst: slopFeeDueAt("2000000", [first], "2026-12-01T23:00:00.000Z"),
+      noRates: slopFeeDueAt("2000000", [], "2026-12-02T01:00:00.000Z"),
+      previousLower: slopFeeDueAt("2000000", [first, second], "2026-12-03T01:00:00.000Z"),
+      graceLastMillisecond: slopFeeDueAt("2000000", [first, second], "2026-12-04T23:59:59.999Z"),
+      graceOver: slopFeeDueAt("2000000", [first, second], "2026-12-05T00:00:00.000Z"),
+      currentLower: slopFeeDueAt("2000000", [first, second, third], "2026-12-06T01:00:00.000Z"),
+      halfUp: slopFeeBase("2000000", "75.55"),
+      belowHalf: slopFeeBase("2000000", "75.45"),
+      smallRate: slopFeeBase("2000000", "7.555"),
+      fractionRate: slopFeeBase("2000000", "0.75"),
+    },
+    {
+      baseline: at75,
+      beforeFirst: null,
+      noRates: null,
+      previousLower: at75,
+      graceLastMillisecond: at75,
+      graceOver: at80,
+      currentLower: at70,
+      halfUp: "76000000000000000000",
+      belowHalf: at75,
+      smallRate: "7600000000000000000",
+      fractionRate: "750000000000000000",
+    },
+  ))
+})
