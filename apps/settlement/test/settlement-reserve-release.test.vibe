@@ -279,17 +279,16 @@ layer(Layer.mergeAll(Started, webCrypto), { excludeTestServices: true, timeout: 
     try promise(() => escrow.send(escrow.roles.owner.address, wrong.vault, data as Hex))
     escrow.chain.setFinalized(try promise(() => escrow.head()))
     const stale = try ask(review, steward)
-    const again = try ask(review, steward)
     try same({
       prepared: [prepared.status, field(prepared.body, "status")],
       remaining: try remainingOf(wrong.vault),
       stale: [stale.status, stale.body],
-      again: [again.status, again.body],
     }, {
       prepared: [200, "ready"],
       remaining: 0n,
       stale: [200, { status: "held", reason: "evidence-stale" }],
-      again: [200, { status: "held", reason: "prior-reserve-transition" }],
     })
-  }))
+    const again = try ask(review, steward)
+    try same([again.status, again.body], [200, { status: "held", reason: "prior-reserve-transition" }])
+  })
 })
