@@ -358,7 +358,7 @@ layer(Layer.provide(Started, webCrypto), { excludeTestServices: true, timeout: "
       try opened(bounty, 0x7011n)
       const bountyDeployment = (try ours(bounty)).deployment
       const bountyTotals = try chainTotals(bountyDeployment, world.escrow.chain.url)
-      const bountyWrite = try offered(bountyDeployment, bountyTotals, later, read([{ period: 202612, amount: 9, open: true }], 9), "PrivateBounty")
+      const bountyWrite = try offered(bountyDeployment, bountyTotals, later, read([{ period: 202612, amount: 9, open: true }], 9, bountyTotals.block), "PrivateBounty")
       try same({
         stored: pledgeStored,
         failure,
