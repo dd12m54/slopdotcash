@@ -1,0 +1,113 @@
+import { assert, layer } from "@effect/vitest"
+import { webCrypto } from "@repo/platform/crypto"
+import type { Actor, Review, ReviewValue, ScoringFacts } from "../src/score/facts.vibe"
+import { scoreSnapshot } from "../src/score/snapshot.vibe"
+
+const repository = "elizaOS/eliza"
+const head = "a".repeat(40)
+
+function actor(id: string, login: string): Actor {
+  return { id, login, avatarUrl: `https://avatars.githubusercontent.com/${login}`, url: `https://github.com/${login}`, kind: "User" }
+}
+
+function review(id: string, by: Actor, day: number): Review {
+  return {
+    id,
+    url: `https://github.com/${repository}/pull/701#pullrequestreview-${id}`,
+    author: by,
+    state: "APPROVED",
+    submittedAt: `2026-11-${String(day).padStart(2, "0")}T10:00:00.000Z`,
+    body: "Verified correctness and edge cases thoroughly.",
+    inlineCommentCount: 1,
+    commitId: head,
+    traceUpload: false,
+  }
+}
+
+const author = actor("U_author", "author")
+const r1 = actor("U_r1", "r1")
+const r2 = actor("U_r2", "r2")
+const r3 = actor("U_r3", "r3")
+const r4 = actor("U_r4", "r4")
+const r5 = actor("U_r5", "r5")
+const r6 = actor("U_r6", "r6")
+
+const reviews = [
+  review("PRR_r1a", r1, 10),
+  review("PRR_r2", r2, 11),
+  review("PRR_r3", r3, 12),
+  review("PRR_r4", r4, 13),
+  review("PRR_r5", r5, 14),
+  review("PRR_r6", r6, 15),
+  review("PRR_r1b", r1, 16),
+]
+
+const reviewValues: ReviewValue[] = [
+  { reviewId: "PRR_r1a", tier: "triage", finding: "Initial pass.", outcome: "accepted" },
+  { reviewId: "PRR_r2", tier: "standard", finding: "Boundary checks.", outcome: "accepted" },
+  { reviewId: "PRR_r3", tier: "deep", finding: "Reproduced locally.", outcome: "accepted" },
+  { reviewId: "PRR_r4", tier: "triage", finding: "Looks right.", outcome: "accepted" },
+  { reviewId: "PRR_r5", tier: "triage", finding: "Looks right.", outcome: "accepted" },
+  { reviewId: "PRR_r6", tier: "specialist", finding: "Deep audit.", outcome: "accepted" },
+  { reviewId: "PRR_r1b", tier: "specialist", finding: "Full re-audit.", outcome: "accepted" },
+]
+
+const facts: ScoringFacts = {
+  mode: "rolling",
+  valueInput: true,
+  windowFrom: "2026-11-05T00:00:00.000Z",
+  windowTo: "2026-12-10T00:00:00.000Z",
+  merged: [{
+    id: "PR_701",
+    number: 701,
+    repository,
+    project: "eliza",
+    url: `https://github.com/${repository}/pull/701`,
+    title: "Pool limit probe",
+    mergedAt: "2026-11-20T10:00:00.000Z",
+    author,
+    headRefOid: head,
+    commits: [{ oid: head, parentCount: 1, author, retained: null, additions: 10, deletions: 2, attributions: [{ limited: false, files: [{ filename: "src/index.ts", previousFilename: null, additions: 10, deletions: 2 }] }], resolutions: [] }],
+    reviews,
+    assessment: {
+      tier: "large",
+      source: "PaidApiReceipt",
+      digest: "3".repeat(64),
+      rubric: "slop-value-v1",
+      model: "claude-opus-4-6",
+      head,
+      recordedAt: "2026-11-20T11:00:00.000Z",
+      rationale: "Solid fix.",
+    },
+    ratification: null,
+    reviewValues,
+    externalPrize: false,
+    traceUpload: false,
+    automatedReviews: [],
+  }],
+  closedUnmerged: [],
+  contexts: [],
+  joint: [],
+  attributionHolds: new Set(),
+  heldUnits: [],
+  openReviewedAt: [],
+  penalties: [],
+  projects: new Map([[repository, "eliza"]]),
+  bans: new Map(),
+  activity: new Map(),
+}
+
+layer(webCrypto, { excludeTestServices: true, timeout: "900 seconds" })((it) => {
+  it.effect('The first five distinct qualifying reviewers keep the pool, a later review raises only its reviewer band, and the sixth reviewer is excluded (spec/points/reviews.md, "Credit the first five distinct useful reviewers")', () => effect {
+    const scored = try scoreSnapshot(facts)
+    const credited = scored.ledger
+      .filter((event) => event.category === "substantive-review")
+      .map((event) => `${event.actor.id} ${event.scoreThirds} ${event.source.id}`)
+      .sort()
+    const exclusions = scored.reviewExclusions.map((entry) => `${entry.reviewId} ${entry.reason}`).sort()
+    try Effect.try(() => assert.deepStrictEqual({ credited, exclusions }, {
+      credited: ["U_r1 15 PRR_r1b", "U_r2 2 PRR_r2", "U_r3 6 PRR_r3", "U_r4 1 PRR_r4"],
+      exclusions: ["PRR_r1a already-awarded-reviewer", "PRR_r5 review-credit-zero-share", "PRR_r6 review-credit-reviewer-limit"],
+    }))
+  })
+})
