@@ -34,6 +34,7 @@ export interface TangledWorld {
   readonly replays: Map<string, "same-capture" | "other-capture" | "other-record">;
   readonly handles: Map<string, string>;
   readonly saves: string[];
+  readonly stamps?: Map<string, string>;
   optedIn: boolean;
   projectOutages: number;
   projectReads: number;
@@ -101,16 +102,18 @@ function answer(world: TangledWorld, request: Request): Response {
     const target = `${saved[1] ?? ""}${url.search}`;
     world.saves.push(target);
     if (world.unsaved.has(target)) return new Response("<h2>Sorry</h2><p>Job failed</p>", { status: 520 });
-    return new Response(null, { status: 302, headers: { location: `/web/${captureStamp}/${target}` } });
+    const stamp = world.stamps?.get(target) ?? captureStamp;
+    return new Response(null, { status: 302, headers: { location: `/web/${stamp}/${target}` } });
   }
   if (url.origin === "https://web.archive.org" && url.pathname.startsWith(`/web/${otherStamp}id_/`)) return new Response("another capture", { status: 200 });
-  const replay = new RegExp(`^/web/${captureStamp}(id_)?/(https://.+)$`, "u").exec(url.pathname);
+  const replay = /^\/web\/(\d{14})(id_)?\/(https:\/\/.+)$/u.exec(url.pathname);
   if (url.origin === "https://web.archive.org" && replay !== null) {
-    const target = `${replay[2] ?? ""}${url.search}`;
-    const redirect = replay[1] === undefined ? undefined : world.replays.get(target);
+    const stamp = replay[1] ?? captureStamp;
+    const target = `${replay[3] ?? ""}${url.search}`;
+    const redirect = replay[2] === undefined ? undefined : world.replays.get(target);
     if (redirect === "other-capture") return new Response(null, { status: 302, headers: { location: `https://web.archive.org/web/${otherStamp}id_/${target}` } });
-    if (redirect === "same-capture") return new Response(null, { status: 302, headers: { location: `/web/${captureStamp}/${target}` } });
-    if (redirect === "other-record") return new Response(null, { status: 302, headers: { location: `/web/${captureStamp}id_/${target}0` } });
+    if (redirect === "same-capture") return new Response(null, { status: 302, headers: { location: `/web/${stamp}/${target}` } });
+    if (redirect === "other-record") return new Response(null, { status: 302, headers: { location: `/web/${stamp}id_/${target}0` } });
     return new Response(gzipSync(Buffer.from(capturedHtml(target))), { status: 200 });
   }
   return new Response("not found", { status: 404 });
