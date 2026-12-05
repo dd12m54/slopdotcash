@@ -1,0 +1,132 @@
+import { assert, it } from "@effect/vitest"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import { webCrypto } from "@repo/platform/crypto"
+import { gitBytes, systemGit } from "@repo/platform/git"
+import { outboundVia } from "@repo/platform/http"
+import { program } from "@repo/platform/program"
+import { settableClock } from "@repo/platform/testing/clock"
+import { tangled } from "../src/programs/tangled.vibe"
+import { type TangledWorld, fetcherOf, linkOf, recordUrl } from "./support/tangled.ts"
+
+effect function same(actual: unknown, expected: unknown) {
+  try Effect.try(() => assert.deepStrictEqual(actual, expected))
+}
+
+effect function git(directory: string, args: ReadonlyArray<string>, at = "2026-12-01T00:00:00Z") {
+  const env = { GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at }
+  const bytes = try gitBytes({ args: ["-C", directory, "-c", "user.name=Slop tests", "-c", "user.email=tests@slop.invalid", "-c", "commit.gpgsign=false", ...args], env, limit: 1024 * 1024, seconds: 60 }, `git ${args[0] ?? ""} failed`)
+  return new TextDecoder().decode(bytes).trim()
+}
+
+effect function commit(directory: string, file: string, at: string) {
+  const fs = try FileSystem.FileSystem
+  try fs.writeFileString(`${directory}/${file}`, `${file} at ${at}\n`)
+  try git(directory, ["add", "-A"], at)
+  try git(directory, ["commit", "-q", "-m", file], at)
+  return try git(directory, ["rev-parse", "HEAD"], at)
+}
+
+function recording(out: string[], errors: string[]): Console.Console {
+  const ignore = () => undefined
+  return {
+    assert: ignore, clear: ignore, count: ignore, countReset: ignore, debug: ignore, dir: ignore, dirxml: ignore,
+    group: ignore, groupCollapsed: ignore, groupEnd: ignore, info: ignore, table: ignore, time: ignore, timeEnd: ignore,
+    timeLog: ignore, trace: ignore, warn: ignore,
+    log: (...args: ReadonlyArray<unknown>) => { out.push(args.join(" ")) },
+    error: (...args: ReadonlyArray<unknown>) => { errors.push(args.join(" ")) },
+  }
+}
+
+effect function run(world: TangledWorld, args: ReadonlyArray<string>) {
+  const out: string[] = []
+  const errors: string[] = []
+  const cli = program({ services: Layer.mergeAll(webCrypto, outboundVia(fetcherOf(world)), systemGit), commands: { tangled } })
+  provide Console.Console = recording(out, errors) {
+    const status = try cli.run(["tangled", ...args])
+    const lines = try Effect.try(() => out.map((line) => JSON.parse(line) as unknown))
+    return { status, lines, errors }
+  }
+}
+
+it.live(`Capture and cutoff boundaries for Charter awards from Tangled merges (spec/points/tangledAwards.md, "A ticket is prepared only when its head landed, its author is linked, its record was captured and its file was admitted"; spec/points/tangledAwards.md, "A merge whose month is past its cutoff is held")`, () => effect {
+  const clock = settableClock(Date.parse("2026-12-12T06:00:00.000Z"))
+  provide NodeServices.layer, clock.layer, systemGit, webCrypto {
+    const fs = try FileSystem.FileSystem
+    try scoped(effect {
+      const root = try fs.makeTempDirectoryScoped()
+      const source = `${root}/source`
+      const clone = `${root}/clone`
+      try fs.makeDirectory(source)
+      try git(source, ["init", "-q", "-b", "main"])
+      try commit(source, "base", "2026-10-05T00:00:00Z")
+      try git(source, ["checkout", "-q", "-b", "feature"])
+      const merged = try commit(source, "feature", "2026-12-05T00:00:00Z")
+      try git(source, ["checkout", "-q", "main"])
+      try git(source, ["merge", "-q", "--no-ff", "-m", "merge feature", "feature"], "2026-12-10T12:00:00Z")
+      try git(root, ["clone", "-q", source, clone])
+
+      const outsider = "did:plc:adaadaadaadaadaadaadaada"
+      const world: TangledWorld = {
+        tickets: [
+          { ticket: 1, author: outsider, heads: [{ head: merged, createdAt: "2026-12-05T00:00:00Z" }], title: "Capture at the merge instant" },
+          { ticket: 2, author: outsider, heads: [{ head: merged, createdAt: "2026-12-05T00:00:00Z" }], title: "Capture one second before the merge" },
+          { ticket: 3, author: outsider, heads: [{ head: merged, createdAt: "2026-12-05T00:00:00Z" }], title: "Capture after the merge" },
+        ],
+        links: [linkOf(outsider, 1101, "ada")],
+        unsaved: new Set(),
+        replays: new Map(),
+        handles: new Map([[outsider, "ada.tngl.sh"]]),
+        saves: [],
+        stamps: new Map([[recordUrl(1), "20261210120000"], [recordUrl(2), "20261210115959"], [recordUrl(3), "20261210120001"]]),
+        optedIn: true,
+        projectOutages: 0,
+        projectReads: 0,
+      }
+
+      const boundary = try run(world, ["prepare", clone, `${root}/out-boundary`])
+      const boundaryNames = (try fs.readDirectory(`${root}/out-boundary`)).sort()
+
+      clock.set(Date.parse("2027-01-04T00:00:00.000Z"))
+      const atCutoff = try run(world, ["prepare", clone, `${root}/out-cutoff`])
+      const cutoffNames = (try fs.readDirectory(`${root}/out-cutoff`)).sort()
+
+      clock.set(Date.parse("2027-01-04T00:00:01.000Z"))
+      const pastCutoff = try run(world, ["prepare", clone, `${root}/out-past`])
+      const pastFiles = (try fs.exists(`${root}/out-past`)) ? (try fs.readDirectory(`${root}/out-past`)) : []
+
+      try same({
+        boundary: { status: boundary.status, lines: boundary.lines, names: boundaryNames },
+        atCutoff: { status: atCutoff.status, lines: atCutoff.lines, names: cutoffNames },
+        pastCutoff: { status: pastCutoff.status, lines: pastCutoff.lines, files: pastFiles },
+      }, {
+        boundary: {
+          status: 0,
+          lines: [
+            { ticket: 1, status: "prepared" },
+            { ticket: 2, status: "held", reason: "capture" },
+            { ticket: 3, status: "prepared" },
+          ],
+          names: ["award-tangled-1.json", "award-tangled-3.json"],
+        },
+        atCutoff: {
+          status: 0,
+          lines: [
+            { ticket: 1, status: "prepared" },
+            { ticket: 2, status: "held", reason: "capture" },
+            { ticket: 3, status: "prepared" },
+          ],
+          names: ["award-tangled-1.json", "award-tangled-3.json"],
+        },
+        pastCutoff: {
+          status: 0,
+          lines: [
+            { ticket: 1, status: "held", reason: "month-closed" },
+            { ticket: 2, status: "held", reason: "month-closed" },
+            { ticket: 3, status: "held", reason: "month-closed" },
+          ],
+          files: [],
+        },
+      })
+    })
+  }
+})
