@@ -357,8 +357,8 @@ layer(Appealing, { excludeTestServices: true, timeout: "300 seconds" })((it) => 
     const authorReopen = try signal(area, "aro", "human_reopen", idOf("aro"))
     const marDrafted = try signal(area, "mar", "appeal", idOf("mar"))
     const marRejected = try command(area, "mar", "reject", idOf("mar"))
-    try reopenedBy("mar", "ada")
-    try delivered(area, "mar", 100)
+    try reopenedBy("kim", "ada")
+    try delivered(area, "kim", 100)
     const maintainerReopen = try signal(area, "mar", "human_reopen", 100)
     const aroNode = (try itemOf("aro")).nodeId
     const marNode = (try itemOf("mar")).nodeId
@@ -389,13 +389,13 @@ layer(Appealing, { excludeTestServices: true, timeout: "300 seconds" })((it) => 
   it.effect('slop-405 probe: a verified maintainer reopen reverses the recorded penalty debit (spec/points/penalties.md, "A reversal restores the debit once and covers only its own revision or an earlier debit")', () => effect {
     const area = try Area
     try installed(area)
-    try closedForScam(area, "mar")
-    const node = (try itemOf("mar")).nodeId
+    try closedForScam(area, "kim")
+    const node = (try itemOf("kim")).nodeId
     const before = try area.sql("SELECT reversal, reversed_at IS NOT NULL AS reversed FROM slopbot_penalties WHERE item_node_id = ?", node)
     try same(before, [{ reversal: null, reversed: 0 }])
-    try reopenedBy("mar", "ada")
-    try delivered(area, "mar", 100)
-    const result = try signal(area, "mar", "human_reopen", 100)
+    try reopenedBy("kim", "ada")
+    try delivered(area, "kim", 100)
+    const result = try signal(area, "kim", "human_reopen", 100)
     const after = try area.sql("SELECT reversal, reversed_at IS NOT NULL AS reversed FROM slopbot_penalties WHERE item_node_id = ?", node)
     try same({ result, after }, { result: { result: "human_reopen" }, after: [{ reversal: "maintainer_reopen", reversed: 1 }] })
   })
