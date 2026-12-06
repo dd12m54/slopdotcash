@@ -511,7 +511,8 @@ async function reset(context: BrowserCommandContext, slot: Slot) {
   try {
     const browser: Browser | null = context.context.browser();
     if (browser === null) throw new Error("site: the Vitest browser has no Playwright browser");
-    opened = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    const videoDir = process.env.SLOP474_VIDEO_DIR;
+    opened = await browser.newContext({ viewport: { width: 1280, height: 900 }, ...(videoDir === undefined ? {} : { recordVideo: { dir: videoDir, size: { width: 1280, height: 900 } } }) });
     made = { context: opened, tabs: new Map(), holds: new Map(), canned: new Map(), chains, sent: [], console: [], failed: [], allowed: [], current: "main", consenting: "", cookiesBlocked: false, restore: undefined, wallets: undefined, clocked: false, closed: false, downloaded: undefined };
     const created = made;
     watch(opened, created);
