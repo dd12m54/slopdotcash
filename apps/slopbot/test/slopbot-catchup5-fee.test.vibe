@@ -644,7 +644,8 @@ layer(World, { timeout: "240 seconds" })((it) => {
     fees.reports.set(lost, { ...fees.reports.get(lost), state: "open", merged: false, closed_at: null })
     try closed(lost, t0 + 4000 + 8 * day, true)
     fees.sent.length = 0
-    const dispatched = try at(t0 + 4000 + 8 * day + 1000, dispatchFeeChecks())
+    try at(t0 + 4000 + 8 * day + 1000, dispatchFeeChecks())
+    const dispatched = fees.sent.filter((job) => job.number === lost).length
     try same({
       baseline: (try seen(baseline)).item?.outcome ?? null,
       keptDue,
