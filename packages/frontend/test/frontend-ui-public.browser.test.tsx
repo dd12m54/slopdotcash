@@ -1335,7 +1335,7 @@ async function journaled(kind: "bridge" | "buyback" | "burn", id: string, token:
 // spec/fees/feeReport.md, "Story: Publish the burn ledger"; spec/frontend/recordPages.md, "Story: Read the public record and published payout receipts without mistaking failure for an empty record"
 describe("Publish the burn ledger", () => {
   // spec/fees/feeReport.md, "The ledger pages every finalized send and totals all finalized sends"; spec/fees/feeReport.md, "Anyone reads the burn ledger, and it holds only live, finalized buyback sends and no private field"; spec/frontend/recordPages.md, "A failed record read shows unavailable with retry and never empty receipts, and remount drops pending answers"
-  it.only("/buyback lists each purchase and burn once final", async () => {
+  it("/buyback lists each purchase and burn once final", async () => {
     await opened("/buyback", "SLOP buyback");
     await shown({ text: "Nothing has been bought or burned yet.", within: ledger }).toMatchObject({ visible: true });
     await journaled("bridge", "ledger-bridge-1", baseUsdcToken, "25000000", "25000000", `0x${"b1".repeat(32)}`);

@@ -485,14 +485,12 @@ async function disposeInstance(previous: Instance): Promise<void> {
   previous.session.closed = true;
   for (const held of previous.session.holds.values()) held.release();
   await previous.session.context.unrouteAll({ behavior: "ignoreErrors" }).catch(() => undefined);
-  const videoDir = process.env.SLOP474_VIDEO_DIR;
+  const videoDir = join(repoRoot, "packages/frontend/.cache/vitest/attachments/slop474-video");
   const pages = [...previous.session.tabs.entries()];
   await previous.session.context.close().catch(() => undefined);
-  if (videoDir !== undefined) {
-    mkdirSync(videoDir, { recursive: true });
-    writeFileSync(join(videoDir, "dispose.log"), `tabs=${pages.length}\n`);
-    for (const [name, page] of pages) await page.video()?.saveAs(join(videoDir, `journey-${name}.webm`)).catch(() => undefined);
-  }
+  mkdirSync(videoDir, { recursive: true });
+  writeFileSync(join(videoDir, `dispose-${Date.now()}.log`), `tabs=${pages.length}\n`);
+  for (const [name, page] of pages) await page.video()?.saveAs(join(videoDir, `journey-${name}-${Date.now()}.webm`)).catch(() => undefined);
   await Promise.allSettled([...previous.session.chains.values()].map((chain) => chain.then((started) => started.close(), () => undefined)));
   await previous.started.dispose().catch(() => undefined);
 }
@@ -518,8 +516,8 @@ async function reset(context: BrowserCommandContext, slot: Slot) {
   try {
     const browser: Browser | null = context.context.browser();
     if (browser === null) throw new Error("site: the Vitest browser has no Playwright browser");
-    const videoDir = process.env.SLOP474_VIDEO_DIR;
-    opened = await browser.newContext({ viewport: { width: 1280, height: 900 }, ...(videoDir === undefined ? {} : { recordVideo: { dir: videoDir, size: { width: 1280, height: 900 } } }) });
+    const videoDir = join(repoRoot, "packages/frontend/.cache/vitest/attachments/slop474-video");
+    opened = await browser.newContext({ viewport: { width: 1280, height: 900 }, recordVideo: { dir: videoDir, size: { width: 1280, height: 900 } } });
     made = { context: opened, tabs: new Map(), holds: new Map(), canned: new Map(), chains, sent: [], console: [], failed: [], allowed: [], current: "main", consenting: "", cookiesBlocked: false, restore: undefined, wallets: undefined, clocked: false, closed: false, downloaded: undefined };
     const created = made;
     watch(opened, created);
