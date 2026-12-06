@@ -1,0 +1,103 @@
+name: slop534-video
+on:
+  push:
+    branches: ['slop534-video']
+permissions:
+  contents: write
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: base
+            ref: 50357f6b54daa88a9aa2557278dfc1c43eeb0fad
+          - label: fixed
+            ref: slop534-fix
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.ref }}
+      - uses: actions/checkout@v7
+        with:
+          ref: slop534-video
+          path: .slop534-scripts
+          sparse-checkout: .github/slop534-video
+      - uses: actions/checkout@v7
+        with:
+          ref: slop534-fix
+          path: .slop534-fix
+          sparse-checkout: packages/frontend/src/screens/home
+      - uses: ./.github/actions/setup
+        with:
+          job: slop534-video-${{ matrix.label }}
+          verification: "true"
+      - name: Build app
+        run: pnpm all build --filter=@repo/app --concurrency=3 --log-order=stream
+      - name: Focused listing contract
+        run: |
+          cp .slop534-fix/packages/frontend/src/screens/home/listing.contract.ts packages/frontend/src/screens/home/listing.contract.ts
+          cp .slop534-scripts/.github/slop534-video/openoffers.test.ts packages/frontend/test/slop534-openoffers.test.ts
+          cd packages/frontend
+          set +e
+          ../../node_modules/.bin/vitest run src/screens/home/listing.contract.ts test/slop534-openoffers.test.ts --maxWorkers=1 2>&1 | tee "$GITHUB_WORKSPACE/test-${{ matrix.label }}.log"
+          code=${PIPESTATUS[0]}
+          set -e
+          echo "vitest exit: $code"
+          if [ "${{ matrix.label }}" = "base" ]; then
+            test "$code" -ne 0
+            grep -qE "openOffersLeaveAHeldOrOutOfRotationProjectOut|slop534 held offer" "$GITHUB_WORKSPACE/test-${{ matrix.label }}.log"
+          else
+            test "$code" -eq 0
+          fi
+      - name: Produce served shell
+        env:
+          SERVED_OUT: ${{ github.workspace }}/served-home.html
+        run: |
+          cp .slop534-scripts/.github/slop534-video/capture.test.ts apps/app/test/slop534-capture.test.ts
+          pnpm --filter @repo/app exec vitest run test/slop534-capture.test.ts
+          test -s "$SERVED_OUT"
+      - name: Record video
+        run: |
+          mkdir -p video-out
+          cd apps/app && node ../../.slop534-scripts/.github/slop534-video/record.mjs "$GITHUB_WORKSPACE/apps/app/dist" "$GITHUB_WORKSPACE/served-home.html" "$GITHUB_WORKSPACE/video-out" "${{ matrix.label }}" | tee "$GITHUB_WORKSPACE/record-${{ matrix.label }}.log"
+          if [ "${{ matrix.label }}" = "base" ]; then
+            grep -q '"heldInSecurity":true' "$GITHUB_WORKSPACE/record-${{ matrix.label }}.log"
+          else
+            grep -q '"heldInSecurity":false' "$GITHUB_WORKSPACE/record-${{ matrix.label }}.log"
+          fi
+          grep -q '"openInSecurity":true' "$GITHUB_WORKSPACE/record-${{ matrix.label }}.log"
+          ls -la "$GITHUB_WORKSPACE/video-out"
+      - name: Convert to MP4
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          webm=$(ls video-out/*.webm | head -1)
+          ffmpeg -y -i "$webm" -c:v libx264 -pix_fmt yuv420p -movflags +faststart "${{ matrix.label }}.mp4"
+          ls -la "${{ matrix.label }}.mp4"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: slop534-${{ matrix.label }}
+          path: |
+            ${{ matrix.label }}.mp4
+            video-out/*.png
+            test-${{ matrix.label }}.log
+            record-${{ matrix.label }}.log
+  release:
+    needs: record
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: slop534-*
+          merge-multiple: true
+      - name: Upload release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mv base.mp4 slop-533-before.mp4
+          mv fixed.mp4 slop-533-after.mp4
+          TAG="slop-533-held-offers-${{ github.run_id }}"
+          gh release create "$TAG" slop-533-before.mp4 slop-533-after.mp4 --repo dd12m54/slopdotcash --prerelease --title "slop-533 held projects in Home security offers" --notes "Base 50357f6b54daa88a9aa2557278dfc1c43eeb0fad vs fix branch slop534-fix (listing.ts openOffers excludes held and out-of-rotation projects). Home recorded with a fixture registry: Held Bounty Demo is intake-capped with 9 open outside pull requests against a cap of 5, Open Bounty Demo is the control; browser date fixed to 2026-12-07. Playwright recordVideo converted to MP4 (libx264, yuv420p, faststart)."
+          echo "tag: $TAG"
