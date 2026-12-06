@@ -70,6 +70,17 @@ describe("slop333 standings counted totals", () => {
     expect(monthPoints(revisions, "2026-11-15T00:00:00.000Z")).toEqual([["alice", 50]]);
     expect(monthPoints(revisions, "2026-12-15T00:00:00.000Z")).toEqual([["alice", 50]]);
   });
+  it("a merge at the UTC month boundary counts in its UTC month (spec/points/journal.md, \"Public totals are views of the latest revisions, with penalties bounded by the month's credit\")", () => {
+    const revisions = [
+      row("k-nov-end", "merged-pull-request", 40, { sourceId: "PR_41", workUnitId: "wu-nov-end", occurredAt: "2026-11-30T23:59:59.000Z" }),
+      row("k-dec-start", "merged-pull-request", 70, { sourceId: "PR_42", workUnitId: "wu-dec-start", occurredAt: "2026-12-01T00:00:00.000Z" }),
+    ];
+    expect(monthPoints(revisions, "2026-11-30T23:59:59.000Z")).toEqual([["alice", 40]]);
+    expect(monthPoints(revisions, "2026-12-01T00:00:00.000Z")).toEqual([["alice", 70]]);
+    expect(monthPoints(revisions, "2026-12-15T00:00:00.000Z")).toEqual([["alice", 70]]);
+    expect(points(revisions)).toEqual([["alice", 110]]);
+  });
+
   it("penalties are bounded by the counted credit, not by uncounted awards (spec/points/journal.md, \"Public totals are views of the latest revisions, with penalties bounded by the month's credit\")", () => {
     const december = row("k-dec", "merged-pull-request", 50, { sourceId: "PR_31", workUnitId: "wu-dec", occurredAt: "2026-12-02T00:00:00.000Z" });
     const suppressed = [
