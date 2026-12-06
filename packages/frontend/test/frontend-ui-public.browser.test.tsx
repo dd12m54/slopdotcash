@@ -706,13 +706,27 @@ describe("Read a contributor's profile over the published", () => {
       settledAt: "2026-08-08T00:00:00.000Z",
       contributors: [{ ...paid, actor: { id: leader.id, login: `${leader.login}-old` }, score: 70 }],
     };
-    await site.serve("/data/cycles/index.json", 200, { schemaVersion: "1", generatedAt: archived.generatedAt, cycles: [archived] });
+    const august = {
+      ...archived,
+      cycleId: "2026-08",
+      generatedAt: "2026-09-10T00:00:00.000Z",
+      contributionWindow: { from: "2026-08-01T00:00:00.000Z", to: "2026-09-01T00:00:00.000Z" },
+      reviewEndsAt: "2026-09-15T00:00:00.000Z",
+      approvedAt: "2026-09-05T00:00:00.000Z",
+      settledAt: "2026-09-08T00:00:00.000Z",
+      contributors: [{ ...paid, actor: { id: leader.id, login: `${leader.login}-old` }, score: 8, scoreThirds: 25 }],
+    };
+    await site.serve("/data/cycles/index.json", 200, { schemaVersion: "1", generatedAt: august.generatedAt, cycles: [archived, august] });
     const payments = named("region", "Awards and payments");
     const pastCycle = named("link", `Project ${primary.projectId} · ${formatMonth("2026-07")}`, { within: payments });
+    const augustCycle = named("link", `Project ${primary.projectId} · ${formatMonth("2026-08")}`, { within: payments });
 
     await profileOf(leader);
     await shown(pastCycle).toMatchObject({ visible: true, href: `/cycles/${primary.projectId}/2026-07` });
+    await shown(augustCycle).toMatchObject({ visible: true, href: `/cycles/${primary.projectId}/2026-08` });
     await expect.poll(() => textOf(payments), { timeout: journeyMs }).toContain(`${pointsText(210)} pts`);
+    expect(await textOf(payments)).toContain(`${pointsText(25)} pts`);
+    expect(await textOf(payments)).not.toContain(`${pointsText(24)} pts`);
     expect(await textOf(payments)).toContain(`${formatRewardMinor(BigInt(paid.paidMinor))} USDC`);
     await shown(named("link", `GitHub · @${leader.login}`)).toMatchObject({ visible: true });
     await expect.poll(() => readsOf((path) => shardPathPattern.test(path)), { timeout: journeyMs }).toBeGreaterThanOrEqual(16);
