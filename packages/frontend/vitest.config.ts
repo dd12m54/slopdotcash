@@ -26,7 +26,7 @@ const siteCommands = {
         "storybook/test",
       ],
     },
-    test: { testTimeout: 120_000, browser: { commands: { site } } },
+    test: { testTimeout: 120_000, allowOnly: true, browser: { commands: { site } } },
   }),
   configureVitest: async ({ project: on, vitest }: { readonly project: TestProject; readonly vitest: Vitest }) => {
     if (!on.config.browser.enabled) return;
