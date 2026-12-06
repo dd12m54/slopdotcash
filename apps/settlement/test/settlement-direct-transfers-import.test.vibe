@@ -1,0 +1,72 @@
+// spec/settlement/directTransfers.md, "An identical import is a no-op and a contradicting one fails the whole import"
+import { assert, layer } from "@effect/vitest"
+import type { D1Database } from "@repo/platform/bindings"
+import { d1 } from "@repo/platform/d1"
+import { database, migrate, startWorker } from "@repo/platform/testing"
+import { migrationsDir } from "@repo/platform/testing/paths"
+import { type DirectImportRow, importTransfers, storedRows } from "../src/directTransfers/store.vibe"
+
+const importedAt = "2026-11-17T00:00:00.000Z"
+const suffix = "-s434"
+
+function row(transactionId: string, amountMicro: string): DirectImportRow {
+  return {
+    network: "solana-mainnet",
+    transactionId,
+    projectId: "eliza",
+    contributionMonth: "2026-09",
+    githubUserId: "7",
+    githubNodeId: "node-7",
+    login: "login-7",
+    chain: "solana",
+    recipient: "11111111111111111111111111111111",
+    amountMicro,
+    blockTime: "2026-09-01T00:00:00.000Z",
+    blockId: "123",
+    sourcePath: "disclosures/probe.json",
+  }
+}
+
+service ProbeTest { db: D1Database }
+
+const Started = Layer.effect(ProbeTest, effect {
+  const mf = try acquireRelease(sync(() => startWorker({ d1: { SLOP_DB: "direct-transfers-probe" } })), (started) => promise(() => started.dispose()))
+  const applied = try promise(() => migrate(mf, "SLOP_DB", migrationsDir))
+  const failed = applied.find((file) => file.error !== undefined)
+  if (failed !== undefined) return try die(new Error(`migration ${failed.file}: ${failed.error}`))
+  return { db: try promise(() => database(mf, "SLOP_DB")) }
+})
+
+effect function outcome(batch: ReadonlyArray<DirectImportRow>) {
+  return try importTransfers(batch, importedAt).pipe(
+    Effect.map((result) => `imported:${result.imported}:${result.unchanged}`),
+    Effect.catchTag("DisclosureContradiction", () => Effect.succeed("contradiction")),
+  )
+}
+
+layer(Started, { excludeTestServices: true, timeout: "180 seconds" })((it) => {
+  it.effect(`A disclosed transfer imports once, replays as a no-op and a contradiction fails the whole import (spec/settlement/directTransfers.md, "An identical import is a no-op and a contradicting one fails the whole import")`, () => effect {
+    const { db } = try ProbeTest
+    provide d1(db) {
+      const first = row(`tx-a${suffix}`, "1000000")
+      const firstOutcome = try outcome([first])
+      try Effect.sync(() => assert.equal(firstOutcome, "imported:1:0"))
+      const baseline = try storedRows(suffix)
+      try Effect.sync(() => assert.deepEqual(baseline.map((entry) => [entry.transaction, entry.amountMicro]), [[`tx-a${suffix}`, 1000000]]))
+      const replayOutcome = try outcome([first])
+      try Effect.sync(() => assert.equal(replayOutcome, "imported:0:1"))
+      const replayed = try storedRows(suffix)
+      try Effect.sync(() => assert.equal(replayed.length, 1))
+      const contradicted = row(`tx-a${suffix}`, "2000000")
+      const fresh = row(`tx-b${suffix}`, "3000000")
+      const contradictionOutcome = try outcome([contradicted, fresh])
+      try Effect.sync(() => assert.equal(contradictionOutcome, "contradiction"))
+      const afterContradiction = try storedRows(suffix)
+      try Effect.sync(() => assert.deepEqual(afterContradiction.map((entry) => [entry.transaction, entry.amountMicro]), [[`tx-a${suffix}`, 1000000]]))
+      const batchOutcome = try outcome([row(`tx-c${suffix}`, "4000000"), row(`tx-c${suffix}`, "5000000")])
+      try Effect.sync(() => assert.equal(batchOutcome, "contradiction"))
+      const afterBatch = try storedRows(suffix)
+      try Effect.sync(() => assert.equal(afterBatch.length, 1))
+    }
+  })
+})
