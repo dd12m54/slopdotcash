@@ -403,25 +403,25 @@ layer(Started, { excludeTestServices: true, timeout: "240 seconds" })((it) => {
     const states = () => effect {
       return try (try D1).all(sql`SELECT delivery_id AS id, state, outcome, incomplete_since IS NOT NULL AS gap FROM slopbot_value_processing WHERE delivery_id LIKE 'spent-%' ORDER BY delivery_id`)
     }
-    try batch([sql`DELETE FROM slopbot_installation_allowance WHERE installation_id = 501`, ...requested("spent-97", 97, "2026-11-12T02:00:00.000Z")])
-    const controlClaims = try claimThrice("spent-97")
+    try batch([sql`DELETE FROM slopbot_installation_allowance WHERE installation_id = 501`, ...requested("spent-197", 197, "2026-11-12T02:00:00.000Z")])
+    const controlClaims = try claimThrice("spent-197")
     try left(5000)
-    const controlRun = mine(try dispatchedValueJobs(), "spent-97")
+    const controlRun = mine(try dispatchedValueJobs(), "spent-197")
     try same({ controlClaims, controlRun: controlRun.map((job) => job.deliveryId), states: try states() }, {
       controlClaims: 3,
       controlRun: [],
-      states: [{ id: "spent-97", state: "completed", outcome: "attempts-exhausted", gap: 1 }],
+      states: [{ id: "spent-197", state: "completed", outcome: "attempts-exhausted", gap: 1 }],
     })
-    try batch(requested("spent-98", 98, "2026-11-12T02:01:00.000Z"))
-    const symptomClaims = try claimThrice("spent-98")
+    try batch(requested("spent-198", 198, "2026-11-12T02:01:00.000Z"))
+    const symptomClaims = try claimThrice("spent-198")
     try left(0)
-    const spentRun = mine(try dispatchedValueJobs(), "spent-98")
+    const spentRun = mine(try dispatchedValueJobs(), "spent-198")
     try same({ symptomClaims, spentRun: spentRun.map((job) => job.deliveryId), states: try states() }, {
       symptomClaims: 3,
       spentRun: [],
       states: [
-        { id: "spent-97", state: "completed", outcome: "attempts-exhausted", gap: 1 },
-        { id: "spent-98", state: "completed", outcome: "attempts-exhausted", gap: 1 },
+        { id: "spent-197", state: "completed", outcome: "attempts-exhausted", gap: 1 },
+        { id: "spent-198", state: "completed", outcome: "attempts-exhausted", gap: 1 },
       ],
     })
   })
