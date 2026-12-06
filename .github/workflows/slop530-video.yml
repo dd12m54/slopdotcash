@@ -1,0 +1,102 @@
+name: slop530-video
+on:
+  push:
+    branches: ['slop530-video']
+permissions:
+  contents: write
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: base
+            ref: c956817c21d904815160f0f79a6c5779841ecf1f
+          - label: fixed
+            ref: 5c23e503ef220a286ab58b4694f62f87b4551c8d
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.ref }}
+      - uses: actions/checkout@v7
+        with:
+          ref: slop530-video
+          path: .slop530-scripts
+          sparse-checkout: .github/slop530-video
+      - uses: actions/checkout@v7
+        with:
+          ref: slop527-fix
+          path: .slop530-fix
+          sparse-checkout: packages/frontend/test
+      - uses: ./.github/actions/setup
+        with:
+          job: slop530-video-${{ matrix.label }}
+          verification: "true"
+      - name: Build app
+        run: pnpm all build --filter=@repo/app --concurrency=3 --log-order=stream
+      - name: Focused outage test
+        run: |
+          cp .slop530-fix/packages/frontend/test/home-notice-registry-outage.test.tsx packages/frontend/test/home-notice-registry-outage.test.tsx
+          cd packages/frontend
+          set +e
+          ../../node_modules/.bin/vitest run test/home-notice-registry-outage.test.tsx --maxWorkers=1 2>&1 | tee "$GITHUB_WORKSPACE/test-${{ matrix.label }}.log"
+          code=${PIPESTATUS[0]}
+          set -e
+          echo "vitest exit: $code"
+          if [ "${{ matrix.label }}" = "base" ]; then
+            test "$code" -ne 0
+            grep -q "keeps the dated sponsored-pools notice" "$GITHUB_WORKSPACE/test-${{ matrix.label }}.log"
+          else
+            test "$code" -eq 0
+          fi
+      - name: Produce served shell
+        env:
+          SERVED_OUT: ${{ github.workspace }}/served-home.html
+        run: |
+          cp .slop530-scripts/.github/slop530-video/capture.test.ts apps/app/test/slop530-capture.test.ts
+          pnpm --filter @repo/app exec vitest run test/slop530-capture.test.ts
+          test -s "$SERVED_OUT"
+      - name: Record video
+        run: |
+          mkdir -p video-out
+          cd apps/app && node ../../.slop530-scripts/.github/slop530-video/record.mjs "$GITHUB_WORKSPACE/apps/app/dist" "$GITHUB_WORKSPACE/served-home.html" "$GITHUB_WORKSPACE/video-out" "${{ matrix.label }}" | tee "$GITHUB_WORKSPACE/record-${{ matrix.label }}.log"
+          if [ "${{ matrix.label }}" = "base" ]; then
+            grep -q '"noticePresent":false' "$GITHUB_WORKSPACE/record-${{ matrix.label }}.log"
+          else
+            grep -q '"noticePresent":true' "$GITHUB_WORKSPACE/record-${{ matrix.label }}.log"
+          fi
+          grep -q '"unavailablePresent":true' "$GITHUB_WORKSPACE/record-${{ matrix.label }}.log"
+          ls -la "$GITHUB_WORKSPACE/video-out"
+      - name: Convert to MP4
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          webm=$(ls video-out/*.webm | head -1)
+          ffmpeg -y -i "$webm" -c:v libx264 -pix_fmt yuv420p -movflags +faststart "${{ matrix.label }}.mp4"
+          ls -la "${{ matrix.label }}.mp4"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: slop530-${{ matrix.label }}
+          path: |
+            ${{ matrix.label }}.mp4
+            video-out/*.png
+            test-${{ matrix.label }}.log
+            record-${{ matrix.label }}.log
+  release:
+    needs: record
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: slop530-*
+          merge-multiple: true
+      - name: Upload release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mv base.mp4 slop-527-before.mp4
+          mv fixed.mp4 slop-527-after.mp4
+          TAG="slop-527-notice-${{ github.run_id }}"
+          gh release create "$TAG" slop-527-before.mp4 slop-527-after.mp4 --repo dd12m54/slopdotcash --prerelease --title "slop-527 sponsored-pools notice during registry outage" --notes "Base c956817c21d904815160f0f79a6c5779841ecf1f vs fix 5c23e503ef220a286ab58b4694f62f87b4551c8d. Home recorded with the live registry (/api/v1/projects) and the published registry (/data/project-registry.json) both failing, browser date fixed to 2026-12-07. Playwright recordVideo converted to MP4 (libx264, yuv420p, faststart)."
+          echo "tag: $TAG"
