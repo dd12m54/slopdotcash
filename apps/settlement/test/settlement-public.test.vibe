@@ -982,7 +982,7 @@ layer(Layer.merge(Started, webCrypto), { excludeTestServices: true, timeout: "18
       baseline: [baseline.status, baseline.body],
       overBound: [overBound.status, (overBound.body as { error: string }).error],
     }, {
-      baseline: [200, { members: [{ actor: "700000", login: "bound00000" }, { actor: "700001", login: "bound00001" }] }],
+      baseline: [200, { members: [{ actor: "401", login: "Ada-L" }, { actor: "700000", login: "bound00000" }, { actor: "700001", login: "bound00001" }] }],
       overBound: [503, "payments_unavailable"],
     })
   })
