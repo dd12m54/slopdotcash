@@ -63,7 +63,7 @@ import { globalStandings, reviewerStandings, standingHistory, standingsFor } fro
 import { snapshotStandings } from "../src/screens/profiles/profile.ts"
 import { loadPoolFunding } from "../src/reads/funding.vibe"
 import { readCompletePages } from "../src/reads/paged.vibe"
-import { loadDirectTransfers, loadVaultPayments } from "../src/reads/payments.vibe"
+import { type HistoryAnswer, completeHistory, loadDirectTransfers, loadVaultPayments, vaultTexts } from "../src/reads/payments.vibe"
 import { loadProfiles, lookUpMember } from "../src/reads/points.vibe"
 import { bootedRegistry, listedProjects } from "../src/reads/registry.vibe"
 import { resource, Unreadable } from "../src/reads/resource.vibe"
@@ -2130,6 +2130,32 @@ function routedTo(world: { readonly fetch: typeof globalThis.fetch }) {
         loop: ["Stale", ["a", "b", "c"], "Unreadable: History changed while reading", ["history ", "history ?after=4&through=9"]],
         cleared: undefined,
         mixed: ["Invalid", undefined, "Unreadable: History changed while reading", ["history ", "history ?after=4&through=9"]],
+      })
+    }))
+
+    it.effect("A public payment history publishes only whole pages and refuses a changed boundary, a repeated row and a short final page (spec/frontend/paymentHistory.md, \"Pages advance a strictly increasing cursor against the first page's boundary and total\"; spec/frontend/paymentHistory.md, \"Rows publish only after the final page, and every inconsistency is an error\")", () => effect {
+      const answer = (rows: ReadonlyArray<string>, through: number, total: number, next: number | null) => ({ kind: "page", page: { rows, through, total, next, amountMatches: true } }) satisfies HistoryAnswer<string>
+      const whole = try completeHistory("VaultPayments", (query: string) => effect {
+        return query === "" ? answer(["a", "b"], 9, 3, 4) : answer(["c"], 9, 3, null)
+      }, (row: string) => row, vaultTexts)
+      const threePages = try completeHistory("VaultPayments", (query: string) => effect {
+        return query === "" ? answer(["a"], 9, 3, 1) : query === "?after=1&through=9" ? answer(["b"], 9, 3, 2) : answer(["c"], 9, 3, null)
+      }, (row: string) => row, vaultTexts)
+      const boundary = completeHistory("VaultPayments", (query: string) => effect {
+        return query === "" ? answer(["a", "b"], 9, 3, 4) : answer(["c"], 10, 3, null)
+      }, (row: string) => row, vaultTexts) catch (error) => `${error._tag}: ${"message" in error ? error.message : ""}`
+      const duplicate = completeHistory("VaultPayments", (query: string) => effect {
+        return query === "" ? answer(["a", "b"], 9, 3, 4) : answer(["b"], 9, 3, null)
+      }, (row: string) => row, vaultTexts) catch (error) => `${error._tag}: ${"message" in error ? error.message : ""}`
+      const short = completeHistory("VaultPayments", (query: string) => effect {
+        return query === "" ? answer(["a", "b"], 9, 3, 4) : answer([], 9, 3, null)
+      }, (row: string) => row, vaultTexts) catch (error) => `${error._tag}: ${"message" in error ? error.message : ""}`
+      try same({ whole: whole.rows, threePages: threePages.rows, boundary, duplicate, short }, {
+        whole: ["a", "b", "c"],
+        threePages: ["a", "b", "c"],
+        boundary: "Unreadable: Project payment history could not be verified",
+        duplicate: "Unreadable: Duplicate project payment record",
+        short: "Unreadable: Incomplete project payment history",
       })
     }))
   })
