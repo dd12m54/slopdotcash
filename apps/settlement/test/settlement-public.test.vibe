@@ -965,4 +965,25 @@ layer(Layer.merge(Started, webCrypto), { excludeTestServices: true, timeout: "18
       afterReopen: { shown: false },
     })
   })
+
+  it.effect('slop-464 probe: the earnings board names read fails rather than naming some when more than 10,000 members are named (spec/settlement/publicRecords.md, "A member is named on the earnings board only while their own saved choice is yes and their account is open and public")', () => effect {
+    const site = try Public
+    provide d1(site.reads) {
+      try (try D1).run(sql`WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 1) INSERT INTO points_members (actor_id, github_id, login, joined_at, public, welcome) SELECT printf('bound-%05d', i), CAST(700000 + i AS TEXT), printf('bound%05d', i), '2026-01-01T00:00:00.000Z', 1, 5 FROM n`)
+      try (try D1).run(sql`WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 1) INSERT INTO earnings_board_names (github_user_id, shown, saved_at) SELECT CAST(700000 + i AS TEXT), 1, '2026-11-17T12:00:00.000Z' FROM n`)
+    }
+    const baseline = try site.read("production", "/api/v1/payments/earnings-board/names")
+    provide d1(site.reads) {
+      try (try D1).run(sql`WITH RECURSIVE n(i) AS (SELECT 2 UNION ALL SELECT i + 1 FROM n WHERE i < 10000) INSERT INTO points_members (actor_id, github_id, login, joined_at, public, welcome) SELECT printf('bound-%05d', i), CAST(700000 + i AS TEXT), printf('bound%05d', i), '2026-01-01T00:00:00.000Z', 1, 5 FROM n`)
+      try (try D1).run(sql`WITH RECURSIVE n(i) AS (SELECT 2 UNION ALL SELECT i + 1 FROM n WHERE i < 10000) INSERT INTO earnings_board_names (github_user_id, shown, saved_at) SELECT CAST(700000 + i AS TEXT), 1, '2026-11-17T12:00:00.000Z' FROM n`)
+    }
+    const overBound = try site.read("production", "/api/v1/payments/earnings-board/names")
+    try same({
+      baseline: [baseline.status, baseline.body],
+      overBound: [overBound.status, (overBound.body as { error: string }).error],
+    }, {
+      baseline: [200, { members: [{ actor: "700000", login: "bound00000" }, { actor: "700001", login: "bound00001" }] }],
+      overBound: [503, "payments_unavailable"],
+    })
+  })
 })
