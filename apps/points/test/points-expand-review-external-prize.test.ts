@@ -10,7 +10,7 @@ function review(body: string): ReviewFacts {
 }
 
 function pull(externalPrize: boolean): PullFacts {
-  return { author: pullAuthor, mergedAt: -1, ...(externalPrize ? { externalPrize: true } : {}) };
+  return { author: pullAuthor, mergedAt: -1, externalPrize };
 }
 
 describe(`isExpandableReviewOpportunity (spec/points/reviews.md, "A review is empty unless it is an approval or a change request with twenty substantive characters or an inline comment")`, () => {
