@@ -92,9 +92,10 @@ function solanaAnswer(body: { readonly id: number; readonly method: string; read
   return new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id, result }), { headers: { "content-type": "application/json" } })
 }
 
-function rpcAnswer(body: { readonly id: number; readonly method: string; readonly params: ReadonlyArray<{ readonly data?: string }> }) {
+function rpcAnswer(body: { readonly id: number; readonly method: string; readonly params: ReadonlyArray<{ readonly data?: string; readonly to?: string }> }) {
   const data = body.params[0]?.data
-  const result = body.method === "eth_chainId" ? "0x2105" : body.method === "eth_getCode" ? "0x6080" : data === "0x313ce567" ? `0x${"12".padStart(64, "0")}` : `0x${"20".padStart(64, "0")}${"4".padStart(64, "0")}${"534c4f50".padEnd(64, "0")}`
+  const decimalsWord = body.params[0]?.to === "0x2222222222222222222222222222222222222222" ? "24" : body.params[0]?.to === "0x3333333333333333333333333333333333333333" ? "25" : "12"
+  const result = body.method === "eth_chainId" ? "0x2105" : body.method === "eth_getCode" ? "0x6080" : data === "0x313ce567" ? `0x${decimalsWord.padStart(64, "0")}` : `0x${"20".padStart(64, "0")}${"4".padStart(64, "0")}${"534c4f50".padEnd(64, "0")}`
   return new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id, result }), { headers: { "content-type": "application/json" } })
 }
 
@@ -511,6 +512,26 @@ layer(Layer.merge(Backend, webCrypto), { excludeTestServices: true, timeout: "60
       again: [200, "cancelled"],
       publish: [409, "already_decided"],
       mine: [[application, "cancelled"]],
+    })
+  })
+
+  it.effect(`A reward token reporting more than 36 decimals is refused while one reporting 36 is accepted (spec/backend/rewardAsset.md, "The reward asset's decimals come from one chain read when it is submitted or changed, never from the request")`, () => effect {
+    const steward = try member(stewardId)
+    const decimalsTool = try listed("decimals-tool", "other", otherId)
+    const base = manifest(decimalsTool)
+    try seedProject(decimalsTool.id, JSON.stringify(base), `member-${stewardId}/other`)
+    const retoken = (address: string, expectedRevision: number) => revise(steward, decimalsTool.id, { manifest: { ...base, rewardAsset: { network: "base", kind: "token", address, symbol: "FAKE" }, reward: { ...base.reward, chain: "base", currency: "FAKE" } }, expectedRevision, monthlyAmount: "1000" })
+    const accepted36 = try retoken("0x2222222222222222222222222222222222222222", 1)
+    const refused37 = try retoken("0x3333333333333333333333333333333333333333", 2)
+    const asset = try (try Area).sql("SELECT revision, json_extract(manifest, '$.rewardAsset.address') AS address, json_extract(manifest, '$.rewardAsset.decimals') AS decimals FROM projects WHERE id = ?", decimalsTool.id)
+    try same({
+      accepted36: accepted36.status,
+      refused37: refused(refused37),
+      asset,
+    }, {
+      accepted36: 200,
+      refused37: [422, "invalid_manifest", "The reward token reports more than 36 decimals"],
+      asset: [{ revision: 2, address: "0x2222222222222222222222222222222222222222", decimals: 36 }],
     })
   })
 })
