@@ -12,7 +12,7 @@ import { internet } from "@repo/platform/testing/internet"
 import { type QuotesFake, asFetch, kyberNative, parsedJson, quotesFake } from "@repo/platform/testing/quotes"
 import { fromAmount } from "@repo/settlement/kernels/amounts"
 import type { Event, Pool } from "../gen/fees__buybackPool.ts"
-import { creditOf, treasuryHeld, usdg as usdgAsset } from "../gen/fees__buybackPool.effect.vibe"
+import { burnDue, creditOf, treasuryHeld, usdg as usdgAsset } from "../gen/fees__buybackPool.effect.vibe"
 import type { Sender, WorkerConfig } from "../gen/fees__runtime.ts"
 import type { BookedDirectFee } from "../src/buyback/income.vibe"
 import type { PoolInstance } from "../src/buybackPool/codec.vibe"
@@ -296,6 +296,29 @@ function purchaseQuotes(quotes: QuotesFake) {
 }
 
 layer(Started, { excludeTestServices: true, timeout: "300 seconds" })((it) => {
+
+  it.effect(`A pool journal written before the quarter rule, with half of everything acquired already burned, loads with nothing more due to burn (spec/fees/buybackPool.md, "A quarter of all acquired SLOP is burned, the treasury holds the rest as SLOP, and a failed burn retries the same share")`, () => effect {
+    const purchased = (595_000_000n * usdgUnits).toString()
+    const seeded = effect function (at: number, burnedAmount: string) {
+      const world = try opened(at)
+      const when = try isoAt(world.offset + start + hour)
+      try Effect.provide(effect {
+        try (try D1).run(sql`INSERT INTO fee_conversions (kind, id, run_id, network, mode, fee_wallet, token, target_token, amount_in, route, min_amount_out, quote, tx_id, raw_tx, evm_nonce, amount_out, state, created_at, updated_at, submitted_at, finalized_at) VALUES ('buyback', ${`g${at}-seeded-buyback`}, ${`g${at}:seeded`}, 'robinhood', 'live', ${walletOf(at)}, ${robinhoodUsdg}, ${slopToken}, '595000000', 'kyberswap', '0', '{}', ${`0x${"a".repeat(64)}`}, '0x01', 1, ${purchased}, 'finalized', ${when}, ${when}, ${when}, ${when})`)
+        try (try D1).run(sql`INSERT INTO fee_conversions (kind, id, run_id, network, mode, fee_wallet, token, target_token, amount_in, route, min_amount_out, quote, tx_id, raw_tx, evm_nonce, amount_out, state, created_at, updated_at, submitted_at, finalized_at) VALUES ('burn', ${`g${at}-seeded-burn`}, ${`g${at}:seeded`}, 'robinhood', 'live', ${walletOf(at)}, ${slopToken}, ${slopToken}, ${burnedAmount}, NULL, NULL, '{}', ${`0x${"b".repeat(64)}`}, '0x01', 2, NULL, 'finalized', ${when}, ${when}, ${when}, ${when})`)
+      }, d1(world.db))
+      return (try Effect.provide(poolOf(world.instance), services(world))).state
+    }
+    const quarterBurned = try seeded(10, (148_750_000n * usdgUnits).toString())
+    const halfBurned = try seeded(9, (297_500_000n * usdgUnits).toString())
+    try same({
+      quarter: [whole(quarterBurned.purchased), whole(quarterBurned.burned), whole(burnDue(quarterBurned)), whole(treasuryHeld(quarterBurned))],
+      half: [whole(halfBurned.purchased), whole(halfBurned.burned), whole(burnDue(halfBurned)), whole(treasuryHeld(halfBurned))],
+    }, {
+      quarter: [purchased, (148_750_000n * usdgUnits).toString(), "0", (446_250_000n * usdgUnits).toString()],
+      half: [purchased, (297_500_000n * usdgUnits).toString(), "0", (446_250_000n * usdgUnits).toString()],
+    })
+  })
+
   it.effect(`Robinhood Chain buys SLOP from the pooled arrivals and full fee income within its caps and its finalized USDG balance, credits only the finalized swap output, burns exactly a quarter of everything acquired once while leaving three quarters held by the treasury as SLOP, returns a failed purchase's input, journals a refused purchase signature as a failed preparation, and holds a burn while SLOP is paused (spec/fees/buybackPool.md, "The pool combines proven arrivals and the Robinhood fee share"; spec/fees/buybackPool.md, "Each purchase evaluation records why it waits, in the pinned order"; spec/fees/buybackPool.md, "A purchase never spends more than the Robinhood fee wallet's finalized USDG balance"; spec/fees/buybackPool.md, "Acquired SLOP is credited only from the finalized swap receipt"; spec/fees/buybackPool.md, "A quarter of all acquired SLOP is burned, the treasury holds the rest as SLOP, and a failed burn retries the same share"; spec/fees/buybackPool.md, "One run cap, one rolling cap and one burn share bound the whole pool"; spec/fees/buybackBinding.md, "Every buyback send is a row of its network's fee journal and shares its lease, nonce floor and native reservation"; spec/fees/buybackBinding.md, "A pool arrival credit is exactly a retained OrderArrived outcome of the named source leg")`, () => effect {
     const { db, robinhood } = try Fixture
     const world = try opened(generation)
