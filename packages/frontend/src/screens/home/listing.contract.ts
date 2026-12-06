@@ -4,7 +4,7 @@ import type { SecurityProgramStatus } from "../../kernels/rewardSummary.ts";
 import { bounty, community, configured, funded, held, pointsOnly, pool, prize, promised, reviewed, tokenPool, unread, unverified, withdrawn } from "./fixtures.ts";
 
 const unreadable = (project: ListedProject, read: "PoolFailed" | "PoolStale" | "PoolLoading"): ListedProject => ({ ...project, funding: { ...project.funding, read } });
-import { type CardReward, cardLines, cardReward, compactPrizeLabel, homeDescription, homeProjectOrder, homeProjects, homeSections, listedThisMonth, type ListedProject, onSponsors, sponsorPoolLine } from "./listing.ts";
+import { type CardReward, cardLines, cardReward, compactPrizeLabel, eligibilityWord, homeDescription, homeProjectOrder, homeProjects, homeSections, listedThisMonth, type ListedProject, offerHref, onSponsors, openOffers, sponsorPoolLine } from "./listing.ts";
 
 const separateBounty = (status: SecurityProgramStatus): ListedProject => ({
   ...community[0],
@@ -126,3 +126,31 @@ export const homeCutsADescriptionAtFiveHundredCodePoints = vectors<string, strin
   [`${"a".repeat(499)} b`, `${"a".repeat(499)}...`],
   ["\u{1F600}".repeat(501), `${"\u{1F600}".repeat(500)}...`],
 ], homeDescription);
+
+export const openBountiesListOnlyActiveProjectsWithAnOpenProgram = vectors<ReadonlyArray<ListedProject>, string[]>([
+  [
+    [
+      pool,
+      bounty,
+      separateBounty("open"),
+      separateBounty("paused"),
+      separateBounty("closed"),
+      separateBounty("draft"),
+      separateBounty("pending-approval"),
+      named(separateBounty("open"), "paused-project", { status: "paused" }),
+      community[0],
+    ],
+    ["vault-kit", "bounty-open"],
+  ],
+  [[pool, community[0]], []],
+], (projects) => ids(openOffers(projects)));
+
+export const bountyCardsNameTheEligibilityClass = vectors<ListedProject["securityBounty"], string>([
+  [bounty.securityBounty, "Critical"],
+  [separateBounty("open").securityBounty, "Finding"],
+], (bountyTerms) => eligibilityWord(bountyTerms!));
+
+export const bountyCardsLinkToTheBountyOverviewOrTheSecurityPage = vectors<ListedProject, string>([
+  [bounty, "/projects/vault-kit"],
+  [separateBounty("open"), "/projects/bounty-open/security"],
+], offerHref);
