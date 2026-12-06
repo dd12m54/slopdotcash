@@ -36,7 +36,7 @@ const withBounty = (patch: Partial<SecurityBounty>): CardProject => ({ ...points
 
 const bountyAt = (status: SecurityBounty["status"], closesAt: string | null): CardProject => ({
   ...pointsProject,
-  securityBounty: Object.assign({}, criticalBounty, { status, closesAt }) as SecurityBounty,
+  securityBounty: Object.assign({}, criticalBounty, { status, closesAt }),
 });
 
 export const cardsNameASeparateBountyOnlyWhenItIsTheOpenOffer = vectors<CardProject, boolean>([
