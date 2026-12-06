@@ -1,0 +1,150 @@
+import { assert, it } from "@effect/vitest"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import { gitBytes, systemGit } from "@repo/platform/git"
+import { lossyText, parsedJson } from "@repo/platform/git/bytes"
+import { github } from "@repo/platform/github"
+import { type ClaimWallet, type UnsafeDestinationReport, reportMessage } from "../src/cycles/reportProof.vibe"
+import { verifyTransitionAuthorities } from "../src/cycles/transitions.vibe"
+import { jsonResponse } from "./support/web.ts"
+
+type Files = Readonly<Record<string, string>>
+
+interface Asked {
+  readonly owner?: unknown
+  readonly name?: unknown
+  readonly oid?: unknown
+}
+
+const identity = {
+  GIT_AUTHOR_NAME: "Slop",
+  GIT_AUTHOR_EMAIL: "slop@example.invalid",
+  GIT_AUTHOR_DATE: "2026-11-22T00:00:00Z",
+  GIT_COMMITTER_NAME: "Slop",
+  GIT_COMMITTER_EMAIL: "slop@example.invalid",
+  GIT_COMMITTER_DATE: "2026-11-22T00:00:00Z",
+}
+
+const wallet = {
+  address: "0x1111111111111111111111111111111111111111",
+  chain: "base",
+  observedAt: "2026-11-01T00:00:00.000Z",
+  sourceActorId: "101",
+  sourceClaimId: "claim_101",
+  sourceRecordSha256: "a".repeat(64),
+  sourceUrl: "https://api.slop.cash/api/v1/wallet-claims/claim_101",
+} satisfies ClaimWallet
+
+const report = {
+  kind: "unsafe-destination",
+  projectId: "asi",
+  cycleId: "2026-11",
+  intentId: "pay_asi_101",
+  suggestedMinor: "5000000",
+  carryMinor: "5000000",
+  reportedAt: "2026-12-02T00:00:00.000Z",
+  verifiedAt: "2026-12-03T00:00:00.000Z",
+  wallet,
+  sourceRepository: "contributor/wallet-reports",
+  sourceCommit: "c".repeat(40),
+} satisfies UnsafeDestinationReport
+
+const acceptedPath = "cycles/asi/2026-11/proposal.json"
+const nextPath = "cycles/asi/2026-12/proposal.json"
+
+function row(change: Readonly<Record<string, unknown>> = {}) {
+  return {
+    intentId: report.intentId,
+    actor: { id: "101", login: "contributor" },
+    state: "held",
+    suggestedMinor: "5000000",
+    accruedMinor: "5000000",
+    approvedMinor: "0",
+    wallet,
+    hold: { kind: "unsafe-destination", sourceCommit: report.sourceCommit },
+    unsafeDestinationReports: [report],
+    ...change,
+  }
+}
+
+function manifest(cycleId: string, rows: ReadonlyArray<unknown>, review: Readonly<Record<string, string>> = {}) {
+  return `${JSON.stringify({
+    schemaVersion: "1",
+    kind: "reward-allocation",
+    projectId: "asi",
+    cycleId,
+    status: "proposed",
+    review: { lastMaterialChangeAt: "2026-12-02T00:00:00.000Z", endsAt: "2026-12-16T00:00:00.000Z", ...review },
+    allocations: rows,
+  }, null, 2)}\n`
+}
+
+const acceptedFiles: Files = { [acceptedPath]: manifest("2026-11", [row()]) }
+
+effect function git(root: string, args: ReadonlyArray<string>) {
+  return lossyText(try gitBytes({ args: ["-C", root, ...args], env: identity, limit: 1024 * 1024, seconds: 30 }, "fixture Git failed")).trim()
+}
+
+effect function committed(root: string, tree: Files, message: string) {
+  const fs = try FileSystem.FileSystem
+  const files = try Path.Path
+  try fs.remove(files.join(root, "cycles"), { recursive: true, force: true })
+  for (const [path, text] of Object.entries(tree)) {
+    try fs.makeDirectory(files.dirname(files.join(root, path)), { recursive: true })
+    try fs.writeFileString(files.join(root, path), text)
+  }
+  try git(root, ["add", "-A"])
+  try git(root, ["commit", "-q", "--allow-empty", "-m", message])
+  return try git(root, ["rev-parse", "HEAD"])
+}
+
+effect function repository(base: Files, head: Files) {
+  const fs = try FileSystem.FileSystem
+  const root = try fs.makeTempDirectoryScoped()
+  try git(root, ["init", "-q"])
+  const baseSha = try committed(root, base, "accepted cycle")
+  const headSha = try committed(root, head, "proposed change")
+  try git(root, ["checkout", "-q", "--detach", baseSha])
+  return { root, baseSha, headSha }
+}
+
+function signingGitHub(asked: Asked[]) {
+  return Layer.provide(github({ userAgent: "slop-test" }), Layer.succeed(HttpClient.HttpClient, HttpClient.make((request) => effect {
+    const body = request.body._tag === "Uint8Array" ? parsedJson(lossyText(request.body.body))?.value : undefined
+    const variables = (body as { readonly variables?: Asked } | undefined)?.variables ?? {}
+    asked.push(variables)
+    const object = variables.oid === report.sourceCommit
+      ? { oid: report.sourceCommit, message: `${reportMessage(report)}\n`, signature: { isValid: true, state: "VALID", signer: { id: "U_contributor", databaseId: 101 } } }
+      : null
+    return HttpClientResponse.fromWeb(request, jsonResponse({ data: { repository: { object } } }))
+  })))
+}
+
+effect function attempt(base: Files, head: Files) {
+  const fixture = try repository(base, head)
+  const result = try exit(verifyTransitionAuthorities(fixture.root, fixture.baseSha, fixture.headSha))
+  return Exit.isSuccess(result) ? result.value : (Cause.squash(result.cause) as { readonly message?: string }).message
+}
+
+effect function outcome(base: Files, head: Files) {
+  const asked: Asked[] = []
+  provide NodeServices.layer, systemGit, signingGitHub(asked) {
+    return { result: try attempt(base, head), asked }
+  }
+}
+
+effect function same(actual: unknown, expected: unknown) {
+  try Effect.try(() => assert.deepStrictEqual(actual, expected))
+}
+
+it.effect('slop-449 baseline and hold clauses (spec/settlement/unsafeDestinations.md, "A new or changed cycle row keeps every trusted unsafe-destination report as an append-only prefix"; spec/settlement/unsafeDestinations.md, "An accepted unsafe-destination hold keeps its wallet, amount and zero approval")', () => effect {
+  const baseline = try outcome(acceptedFiles, { ...acceptedFiles, [nextPath]: manifest("2026-12", [row()]) })
+  const dropped = try outcome(acceptedFiles, { ...acceptedFiles, [nextPath]: manifest("2026-12", [row({ hold: undefined, unsafeDestinationReports: undefined })]) })
+  const rewallet = try outcome(acceptedFiles, { [acceptedPath]: manifest("2026-11", [row({ wallet: { ...wallet, address: "0x2222222222222222222222222222222222222222" } })]) })
+  const approved = try outcome(acceptedFiles, { [acceptedPath]: manifest("2026-11", [row({ approvedMinor: "5000000", state: "approved" })]) })
+  try same([baseline, dropped.result, rewallet.result, approved.result], [
+    { result: { preservedFiles: 1, checkedFiles: 1, verifiedReports: 1 }, asked: [{ owner: "contributor", name: "wallet-reports", oid: report.sourceCommit }] },
+    "New or changed cycle rows must retain all trusted unsafe destination history",
+    "An accepted unsafe destination hold must retain its original wallet, amount, and zero approval",
+    "An accepted unsafe destination hold must retain its original wallet, amount, and zero approval",
+  ])
+})
