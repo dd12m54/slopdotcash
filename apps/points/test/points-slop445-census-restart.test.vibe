@@ -1,0 +1,90 @@
+import { assert, it } from "@effect/vitest"
+import { outboundVia } from "@repo/platform/http"
+import { settableClock } from "@repo/platform/testing/clock"
+import { type GitHubFake } from "@repo/platform/testing/github"
+import { identities } from "../src/census/collect.vibe"
+import { openCollection } from "../src/collect/run/pipeline.vibe"
+import { graphqlClient } from "../src/ingestion/graphql.vibe"
+import { windowBounds } from "../src/window/window.vibe"
+import { fetcherOf, repository, seeded, start } from "./support/u4/github.ts"
+
+effect function same(actual: unknown, expected: unknown) {
+  try Effect.try(() => assert.deepStrictEqual(actual, expected))
+}
+
+function githubLayer(world: { readonly fake: GitHubFake; readonly token: string }) {
+  return Layer.provide(graphqlClient({ token: Redacted.make(world.token), sleep: () => Effect.void }), outboundVia(fetcherOf(world.fake)))
+}
+
+const view = { registered: true, paused: false, retired: false, legacy: false, quarantined: false }
+
+function addBulk(world: { readonly fake: GitHubFake }) {
+  for (let index = 0; index < 98; index += 1) {
+    world.fake.world.addIssue({ repo: repository, author: "grace", title: `Bulk issue ${index}`, labels: ["mission-ready"] })
+  }
+}
+
+function passThrough(fake: GitHubFake) {
+  fake.alterNext(/^POST \/graphql$/u, (response) => response)
+}
+
+function closeAfterFirstPageHydration(fake: GitHubFake) {
+  passThrough(fake)
+  passThrough(fake)
+  passThrough(fake)
+  passThrough(fake)
+  fake.alterNext(/^POST \/graphql$/u, (response) => {
+    const item = fake.world.item(repository, 103)
+    if (item.kind === "issue") {
+      item.state = "closed"
+      item.closedAt = new Date(start).toISOString()
+      item.stateReason = "completed"
+      item.updatedAt = new Date(start).toISOString()
+    }
+    return response
+  })
+}
+
+function summary(collected: Awaited<ReturnType<typeof openCollection>>) {
+  const entries = collected.census.issues.entries.map((entry) => entry.reference.nodeId)
+  const records = [...collected.records.issues.keys()]
+  return {
+    phase: collected.census.issues.census.phase,
+    countChanges: collected.census.issues.census.countChanges,
+    totalCount: collected.census.issues.census.totalCount,
+    entries: entries.length,
+    records: records.length,
+    stale: records.filter((id) => !entries.includes(id)).length,
+    pullRecords: collected.records.pullRequests.size,
+    pullEntries: collected.census.pullRequests.entries.length,
+  }
+}
+
+it.live('A restarted census publishes only the records of the completed pass (spec/points/census.md, "Pages follow the cursor chain and a changed count stops the pass"; spec/points/census.md, "Only a complete census is ready for publication")', () => effect {
+  const clock = settableClock(start)
+  const bounds = try windowBounds(start)
+  const views = new Map([["widgets", view]])
+  const repositoryOf = (world: ReturnType<typeof seeded>) => ({
+    target: { id: repository, projectId: "widgets", owner: "ada", name: "widgets", expectedNodeId: world.repositoryNodeId },
+    preflight: { id: world.repositoryNodeId, updatedAt: new Date(start).toISOString() },
+    outcomes: [],
+    detailed: [],
+    reviewed: [],
+    closedUnmerged: [],
+    closedIssues: [],
+  })
+
+  const baseline = try Effect.try(() => seeded(clock.now))
+  try Effect.try(() => addBulk(baseline))
+  const baselineOpen = try Effect.provide(openCollection(repositoryOf(baseline), 0, bounds, identities(), views), githubLayer(baseline))
+
+  const changed = try Effect.try(() => seeded(clock.now))
+  try Effect.try(() => addBulk(changed))
+  closeAfterFirstPageHydration(changed.fake)
+  const changedOpen = try Effect.provide(openCollection(repositoryOf(changed), 0, bounds, identities(), views), githubLayer(changed))
+
+  try same({ baseline: summary(baselineOpen), changed: summary(changedOpen) }, {
+    baseline: { phase: "ReadyForPublication", countChanges: 0, totalCount: 101, entries: 101, records: 101, stale: 0, pullRecords: 2, pullEntries: 2 },
+    changed: { phase: "ReadyForPublication", countChanges: 1, totalCount: 100, entries: 100, records: 100, stale: 0, pullRecords: 2, pullEntries: 2 },
+  })
+})
