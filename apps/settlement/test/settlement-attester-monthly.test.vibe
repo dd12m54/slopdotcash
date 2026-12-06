@@ -207,6 +207,16 @@ effect function published(stack: "test" | "production", now: number, standing: S
   }
 }
 
+effect function publishedFailure(now: number) {
+  provide try attesterLayer("production", now) {
+    try createJournal()
+    return try publishMonthlyAuthorizations(new Set([network]), now, {
+      EvmV2: () => effect { throw new MonthlyRefused({ reason: "Monthly freeze time is malformed" }) },
+      SolanaV3: attestSolanaMonth,
+    })
+  }
+}
+
 schema AttemptRow { readonly source_sequence: string; readonly authorization: string }
 schema SignedAttempt {
   readonly plan: { readonly messageHex: string; readonly allocationRoot: string; readonly evmReservation: { readonly allocationDigest: string; readonly allocationRoot: string; readonly wholeGross: string; readonly remainingGross: string; readonly count: number; readonly sourceSequence: string } }
@@ -408,13 +418,7 @@ effect function posted(handler: WebHandler, path: string, body: string) {
 layer(Layer.provide(Started, webCrypto), { excludeTestServices: true, timeout: "300 seconds" })((it) => {
   it.effect(`A monthly candidate failure report keeps the refusal reason (spec/operations/paymentRun.md, "Each step of a payments run fails alone and the run reports every failure at its end")`, () => effect {
     const now = opensAt + 3600
-    const report = provide try attesterLayer("production", now) {
-      try createJournal()
-      return try publishMonthlyAuthorizations(new Set([network]), now, {
-        EvmV2: () => effect { throw new MonthlyRefused({ reason: "Monthly freeze time is malformed" }) },
-        SolanaV3: attestSolanaMonth,
-      })
-    }
+    const report = try publishedFailure(now)
     try Effect.try(() => assert.deepStrictEqual({
       reached: report.failures.length === 1 && report.failures[0]?.startsWith(`${projectId}/${period}/${network} failed: MonthlyRefused`),
       reasonKept: report.failures[0]?.includes("Monthly freeze time is malformed"),
