@@ -485,7 +485,14 @@ async function disposeInstance(previous: Instance): Promise<void> {
   previous.session.closed = true;
   for (const held of previous.session.holds.values()) held.release();
   await previous.session.context.unrouteAll({ behavior: "ignoreErrors" }).catch(() => undefined);
+  const videoDir = process.env.SLOP474_VIDEO_DIR;
+  const pages = [...previous.session.tabs.entries()];
   await previous.session.context.close().catch(() => undefined);
+  if (videoDir !== undefined) {
+    mkdirSync(videoDir, { recursive: true });
+    writeFileSync(join(videoDir, "dispose.log"), `tabs=${pages.length}\n`);
+    for (const [name, page] of pages) await page.video()?.saveAs(join(videoDir, `journey-${name}.webm`)).catch(() => undefined);
+  }
   await Promise.allSettled([...previous.session.chains.values()].map((chain) => chain.then((started) => started.close(), () => undefined)));
   await previous.started.dispose().catch(() => undefined);
 }
