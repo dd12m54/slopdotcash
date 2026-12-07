@@ -1,0 +1,116 @@
+name: slop538-video
+on:
+  push:
+    branches: ['slop538-video']
+permissions:
+  contents: write
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: base
+            ref: d3953d320d5abb70adbbc60d664d30ddefda320a
+          - label: fixed
+            ref: slop538-fix
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.ref }}
+      - uses: actions/checkout@v7
+        with:
+          ref: slop538-video
+          path: .slop538-scripts
+          sparse-checkout: .github/slop538-video
+      - uses: actions/checkout@v7
+        with:
+          ref: slop538-fix
+          path: .slop538-fix
+          sparse-checkout: packages/frontend/test
+      - uses: ./.github/actions/setup
+        with:
+          job: slop538-video-${{ matrix.label }}
+          verification: "true"
+      - name: Build app
+        run: pnpm all build --filter=@repo/app --concurrency=3 --log-order=stream
+      - name: Focused contributor profile test
+        run: |
+          cp .slop538-fix/packages/frontend/test/frontend-ui-public.browser.test.tsx packages/frontend/test/frontend-ui-public.browser.test.tsx
+          cd packages/frontend
+          set +e
+          ../../node_modules/.bin/vitest run --project browser test/frontend-ui-public.browser.test.tsx -t "a contributor's address shows who they are and their" --maxWorkers=1 2>&1 | tee "$GITHUB_WORKSPACE/test-${{ matrix.label }}.log"
+          code=${PIPESTATUS[0]}
+          set -e
+          echo "vitest exit: $code"
+          if [ "${{ matrix.label }}" = "base" ]; then
+            test "$code" -ne 0
+            grep -q "a contributor's address shows who they are and their" "$GITHUB_WORKSPACE/test-${{ matrix.label }}.log"
+          else
+            test "$code" -eq 0
+          fi
+      - name: Produce served shell
+        env:
+          SERVED_OUT: ${{ github.workspace }}/served-home.html
+        run: |
+          cp .slop538-scripts/.github/slop538-video/capture.test.ts apps/app/test/slop538-capture.test.ts
+          pnpm --filter @repo/app exec vitest run test/slop538-capture.test.ts
+          test -s "$SERVED_OUT"
+      - name: Capture published points fixture
+        env:
+          CAPTURE_OUT: ${{ github.workspace }}/static-data
+        run: |
+          cp .slop538-scripts/.github/slop538-video/capture-points.test.ts apps/points/test/slop538-capture.test.ts
+          cd apps/points
+          ../../node_modules/.bin/vitest run test/slop538-capture.test.ts --maxWorkers=1 2>&1 | tee "$GITHUB_WORKSPACE/capture-${{ matrix.label }}.log"
+          test -s "$GITHUB_WORKSPACE/static-data/meta.json"
+          test -s "$GITHUB_WORKSPACE/static-data/data/profiles.json"
+          test -s "$GITHUB_WORKSPACE/static-data/api-v1-projects.json"
+      - name: Record video
+        run: |
+          mkdir -p video-out
+          cd apps/app && node ../../.slop538-scripts/.github/slop538-video/record.mjs "$GITHUB_WORKSPACE/apps/app/dist" "$GITHUB_WORKSPACE/served-home.html" "$GITHUB_WORKSPACE/static-data" "$GITHUB_WORKSPACE/video-out" "${{ matrix.label }}" | tee "$GITHUB_WORKSPACE/record-${{ matrix.label }}.log"
+          grep -q '"headingPresent":true' "$GITHUB_WORKSPACE/record-${{ matrix.label }}.log"
+          grep -q '"githubPresent":true' "$GITHUB_WORKSPACE/record-${{ matrix.label }}.log"
+          if [ "${{ matrix.label }}" = "base" ]; then
+            grep -q '"zeroTotal":3' "$GITHUB_WORKSPACE/record-${{ matrix.label }}.log"
+            grep -q '"pullRequestsHeading":1' "$GITHUB_WORKSPACE/record-${{ matrix.label }}.log"
+          else
+            grep -q '"zeroTotal":0' "$GITHUB_WORKSPACE/record-${{ matrix.label }}.log"
+            grep -q '"pullRequestsHeading":0' "$GITHUB_WORKSPACE/record-${{ matrix.label }}.log"
+          fi
+          ls -la "$GITHUB_WORKSPACE/video-out"
+      - name: Convert to MP4
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          webm=$(ls video-out/*.webm | head -1)
+          ffmpeg -y -i "$webm" -c:v libx264 -pix_fmt yuv420p -movflags +faststart "${{ matrix.label }}.mp4"
+          ls -la "${{ matrix.label }}.mp4"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: slop538-${{ matrix.label }}
+          path: |
+            ${{ matrix.label }}.mp4
+            video-out/*.png
+            test-${{ matrix.label }}.log
+            capture-${{ matrix.label }}.log
+            record-${{ matrix.label }}.log
+  release:
+    needs: record
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: slop538-*
+          merge-multiple: true
+      - name: Upload release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mv base.mp4 slop-537-before.mp4
+          mv fixed.mp4 slop-537-after.mp4
+          TAG="slop-537-census-zero-${{ github.run_id }}"
+          gh release create "$TAG" slop-537-before.mp4 slop-537-after.mp4 --repo dd12m54/slopdotcash --prerelease --title "slop-537 missing census PR counts on a contributor profile" --notes "Base d3953d320d5abb70adbbc60d664d30ddefda320a vs fix db374a19b1d2f3f4e469f7d466a114f8cda6b2ab (omit missing census PR counts on a contributor profile). Contributor profile /contributors/attentionhead recorded with the published Points fixture (leaderboard, points journal, census profiles); browser date fixed to 2026-12-07. Playwright recordVideo converted to MP4 (libx264, yuv420p, faststart)."
+          echo "tag: $TAG"
