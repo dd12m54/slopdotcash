@@ -336,7 +336,7 @@ function assertSafeSymlinkTarget(
     }
     return false;
   };
-  if (!target || target.includes("\0") || path.isAbsolute(target) || /^[A-Za-z]:/u.test(target) || innerParent(target)) throw outsideError();
+  if (!target || target.includes("\0") || path.isAbsolute(target) || /^[\\/]/u.test(target) || /^[A-Za-z]:/u.test(target) || innerParent(target)) throw outsideError();
   let cur = path.dirname(canonicalLinkFull);
   const remaining = target.split(/[\\/]/u);
   let hops = 0;
@@ -359,7 +359,7 @@ function assertSafeSymlinkTarget(
     if (hops > MAX_SYMLINK_HOPS) {
       throw new Error(`refusing cyclic symlink target for ${JSON.stringify(relPath)}: ${JSON.stringify(target)}`);
     }
-    if (!nextTarget || nextTarget.includes("\0") || innerParent(nextTarget)) throw outsideError();
+    if (!nextTarget || nextTarget.includes("\0") || /^\\/u.test(nextTarget) || /^[A-Za-z]:/u.test(nextTarget) || innerParent(nextTarget)) throw outsideError();
     if (path.isAbsolute(nextTarget)) {
       if (!isInsideRoot(realRoot, nextTarget)) throw outsideError();
       const suffix = nextTarget.slice(realRoot.length).replace(/^[/\\]+/, "");
