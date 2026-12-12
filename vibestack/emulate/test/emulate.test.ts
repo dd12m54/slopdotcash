@@ -1285,6 +1285,10 @@ describe("emulate/verifier-regressions", () => {
         'export const places = "https://places.googleapis.com/maps/api/place/details/json";',
         'export const github = "https://api.github.com/repos";',
         'export const notGithub = "https://notgithub.com/repos";',
+        'export const mapsDot = "https://maps.googleapis.com./maps/api/geocode/json";',
+        'export const connectivityDot = "https://connectivitycheck.gstatic.com./generate_204";',
+        'export const openaiDot = "https://api.openai.com./v1/models";',
+        'export const exampleDot = "https://example.com./docs";',
       ].join("\n"),
     );
     saveManifest(root, {
@@ -1303,6 +1307,7 @@ describe("emulate/verifier-regressions", () => {
     });
     const audit = auditExternalServices(root);
     expect(audit.services.map((s) => [s.service, s.covered])).toEqual([
+      ["connectivity-check", false],
       ["evilgoogleapis", false],
       ["github", false],
       ["google-maps", false],
