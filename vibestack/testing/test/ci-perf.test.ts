@@ -305,9 +305,9 @@ describe("U7: configurable remote-cache prefix and vite preview explore command"
     const readToken = "r".repeat(40);
     const env = {
       CACHE_BUCKET: {
-        get: async () => null,
-        head: async () => null,
-        put: async () => null,
+        get: () => Promise.resolve(null),
+        head: () => Promise.resolve(null),
+        put: () => Promise.resolve(null),
       },
       CACHE_READ_TOKEN: readToken,
       CACHE_WRITE_TOKEN: "w".repeat(40),
