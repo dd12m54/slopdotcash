@@ -1,4 +1,4 @@
-import { expect, fn, screen, userEvent, within } from "storybook/test";
+import { expect, fn, screen, userEvent, waitFor, within } from "storybook/test";
 import type { ComponentMeta } from "vibestack/stories";
 import type { LinkReportsViewProps } from "./LinkReports.tsx";
 
@@ -14,6 +14,7 @@ const claim = <button type="button">Link report</button>;
 export const meta: ComponentMeta<LinkReportsViewProps> = {
   args: { projects, maintained: [], automatic: true, fallback: false, claim, onVerify, onRecord, onImport },
   examples: {
+    FragmentReopen: {},
     Manual: { automatic: false, maintained: [projects[0]] },
     Import: { maintained: projects },
   },
@@ -29,11 +30,23 @@ export const meta: ComponentMeta<LinkReportsViewProps> = {
       await expect(await within(verify).findByRole("alert")).toBeVisible();
       await expect(within(verify).getByRole("button", { name: "Link report" })).toBeVisible();
     },
+    // spec/frontend/routes.md, "A fragment destination opens its section and stays aligned until it settles or the reader takes over"
+    FragmentReopen: async () => {
+      await userEvent.click(screen.getByRole("button", { name: "Link report" }));
+      await userEvent.click(screen.getByRole("button", { name: "Link report" }));
+      await expect(screen.queryByRole("region", { name: "Verify a GitHub report" })).toBeNull();
+      try {
+        window.location.hash = "security-link";
+        await waitFor(() => expect(screen.getByRole("region", { name: "Verify a GitHub report" })).toBeVisible());
+      } finally {
+        window.history.replaceState(null, "", window.location.pathname + window.location.search);
+      }
+    },
     // spec/security/cases.md, "A case is received once, from a Slop receipt, a verified GitHub receipt or a confirmed legacy claim"
     Manual: async () => {
       onRecord.mockClear();
       await userEvent.click(screen.getByRole("button", { name: "Link report" }));
-      await expect(screen.getByRole("region", { name: "Link a GitHub report" })).toBeVisible();
+      await waitFor(() => expect(screen.getByRole("region", { name: "Link a GitHub report" })).toBeVisible());
       const record = screen.getByRole("region", { name: "Import" });
       await userEvent.type(within(record).getByLabelText("GitHub advisory ID"), "GHSA-3c4f-5g6h-7j8m");
       await userEvent.type(within(record).getByLabelText("Reporter ID"), "900000123");

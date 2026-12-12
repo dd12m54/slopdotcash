@@ -263,7 +263,7 @@ verified.
 
 ### Prize factory
 
-Not deployed. `contracts/evm/script/DeployPrizeFactory.s.sol` deploys a
+Deployed 8 December 2026 on Base and Robinhood Chain. `contracts/evm/script/DeployPrizeFactory.s.sol` deploys a
 non-upgradeable `PrizeFactory` (`contracts/evm/src/PrizeVault.sol`) on Base
 with USDC as its only token and on Robinhood Chain with USDG. Record here, for
 each network: the source commit, the deployment transaction, block and block
@@ -274,8 +274,158 @@ Sourcify result.
 
 | Network                | Factory | Deployment transaction | Block | Block time (UTC) |
 | ---------------------- | ------- | ---------------------- | ----- | ---------------- |
-| Base (8453)            |         |                        |       |                  |
-| Robinhood Chain (4663) |         |                        |       |                  |
+| Base (8453)            | `0x446604d5c3Cc99c60CCE3d5C4357BC60f5b45993` | `0xc095e6fea1bc9e71f7150c3694b25604ad1241e0cc2c0b4c13516aa16ee83b49` | 67,693,842 | 2026-12-08 11:25:44 |
+| Robinhood Chain (4663) | `0x668933DF476F2eF370a76D607dd61689B61C4725` | `0x7e772d34e0ec320277f79e9a41907eb47cf67568b82c8590094f4867784c4ba7` | 133,032,578 | 2026-12-08 11:25:58 |
+
+Both from source commit `5fd4a522394c80826e8eb446f480ee3062c319ea`, deployer
+`0x5d9823205961809c02ddeb9e736254367706eEDe` (keystore `slop-deployer`, no role),
+binding delay 0, factory not frozen, no pending rotation; Sourcify `match` on both.
+
+| Role | Base | Robinhood Chain |
+| --- | --- | --- |
+| Registrar (Safe 1.4.1, the same address on both networks) | `0x31c7F14ac73F80589E73CFB82F45190111988f4b` | `0x31c7F14ac73F80589E73CFB82F45190111988f4b` |
+| Identity authority (Worker `slop-prizes-<network>-attester`) | `0xf636d96eea1DB81F5b1529fF546732D3B420fF1E` | `0x3c0E298f8409e4a3031A91Cb1A43878B13BAb385` |
+| Split signer (Worker `slop-prize-<network>-split-signer`) | `0xb152cE7AE16D96bDD5E830c11D1bb2Ce879Bf016` | `0x74e431c109e724465f06DAfce8Ca5AF221661e0C` |
+| Fee recipient (S.P. operating wallet) | `0xbCA4736F59d03F07cFac9415A5936fECb06b2eA7` | `0xbCA4736F59d03F07cFac9415A5936fECb06b2eA7` |
+| Allowed token | USDC `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913` | USDG `0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168` |
+| Vault deployer | `0x852EE76601fc203C54f33423BEBc3D62879fFf23` | `0x3C3128ae42Da41251017dD22B4a8dF8DC9CcAc0a` |
+| Factory runtime SHA-256 | `faa5f2b742b0f9ba54a9e714d363169458516ea4a1a23c2182ff20eb58cfa9a8` | `6730c2f8168f63524d7f97b6f58932c9f97637f93e66c9c59443aeb13c3c569c` |
+
+The Safe has two owners, `0x067672F421262f086e25b1789eaE05D9886D132d` and
+`0xbCA4736F59d03F07cFac9415A5936fECb06b2eA7`, threshold 2 of 2, created by a
+`createProxyWithNonce` call from `0xbCA4736F59d03F07cFac9415A5936fECb06b2eA7` on the
+Safe proxy factory `0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67` (singleton SafeL2
+1.4.1, compatibility fallback handler, salt nonce 20261208). The identity-authority
+and split-signer keys were generated on 8 December 2026 and stored straight into the
+Workers; neither was displayed. The vault code SHA-256 with immutables masked is
+`ab6f4b88aba1bebccf3be721af9c8b643ed3ee0247d77d9dc4ccfba43328b9bb`, checked against a
+vault created on a fork of Base.
+
+#### Adding a prize token
+
+Adding a project token for prizes takes two steps, in this order. First the
+registrar Safe calls `setAllowedToken(token, true)` on that network's prize
+factory; read `allowedToken(token)` back. Then a pull request adds the token's
+address, symbol and decimals to `apps/settlement/src/kernels/prizeTokens.ts`
+and is released. The site offers only listed tokens and the factory refuses
+any token it does not allow, so a token listed before the Safe call would
+fail at vault creation. A token that takes a cut on transfer cannot be used:
+the vault's deposit and payout balance checks refuse it. First token: SLOP
+(`0xfeb4E36FA4a2A494FF25ae4a63491e4c584A67AE`, 18 decimals) on Robinhood
+Chain, factory `0x668933DF476F2eF370a76D607dd61689B61C4725`.
+
+#### Prize factory operations
+
+Do these steps in order, once for Base and once for Robinhood Chain.
+
+1. Create a Safe on the network to act as the registrar. Record its address,
+   every owner address and its threshold in this section before deploying.
+   The registrar must be a contract; the factory refuses a plain account.
+2. Generate the identity-authority key and the split-signer key. Three keys
+   must never be the same: the escrow identity authority
+   `0x31b87d13f9091bc3b8a5cb6f45c8b3cb99ed6d70`, the prize identity authority
+   and the split signer. The release refuses a prize vault whose identity
+   authority or split signer is also an escrow identity authority on the same
+   network, or whose split signer is also its prize identity authority, and
+   the split signer refuses to run with the prize identity authority's key. Never print a private key. Pipe
+   each new key straight into `wrangler secret put` by hidden input and print
+   only its address, for example
+   `cast wallet new --json | jq -r '.[0].private_key' | npx wrangler secret put SIGNER_PRIVATE_KEY --name slop-prizes-base-mainnet-attester`
+   and `... | npx wrangler secret put SPLIT_SIGNER_PRIVATE_KEY --name slop-prize-base-mainnet-split-signer`,
+   with `CLOUDFLARE_ACCOUNT_ID` set to the Eliza Labs account. Store
+   `PAYMENT_RPC_URLS` on both Workers the same way. Use the
+   `robinhood-mainnet` Worker names on Robinhood Chain. Storing a secret
+   creates the Worker if it does not exist; the release updates a prize Worker
+   only once it exists and never creates one. The identity-authority Worker
+   needs a little native gas on the network; the split signer sends no
+   transaction.
+3. Choose the fee recipient: an address the S.P. owns, never
+   `0x8f77c37d8650776bfe73c9b12b15209ee15d9b86`. The deploy script refuses
+   that address.
+4. Deploy with `contracts/evm/script/DeployPrizeFactory.s.sol`, giving
+   `PRIZE_REGISTRAR` (the Safe), `PRIZE_IDENTITY_AUTHORITY`,
+   `PRIZE_SPLIT_SIGNER`, `PRIZE_FEE_RECIPIENT` and, if wanted,
+   `PRIZE_BINDING_DELAY`. Fill the table above and verify the source on
+   Sourcify.
+5. Open a pull request that adds the factory to `REVIEWED_PRIZE_FACTORIES` in
+   `packages/platform/src/chain/reviewed.ts`, with `vaultImmutableRegions`
+   taken from the forge artifact of `PrizeVault`. The same pull request must
+   add a test that compares the entry's `vaultImmutableRegions` with the
+   `deployedBytecode.immutableReferences` of the forge artifact built at the
+   entry's `sourceCommit`, so a wrong offset cannot hide a changed vault. Until that entry exists
+   the release plans no prize pin: the prize attesters and split signers
+   run with no pins and no schedule, and their secrets stay optional.
+6. Once that entry is released, `slop.cash/prizes/new` opens by itself for
+   that network: sponsors create pot records and their own vaults, and the
+   site registers each vault after finality. Give the keeper
+   `prizeVaultsFromSite: "https://slop.cash"` in its config so it reads the
+   registered prize vaults from the site instead of a hand-written list.
+
+Immediately after the `wrangler secret put` that creates a new prize Worker,
+in the same sitting and before any further release of `main`, run one plain
+`npx wrangler deploy` of a placeholder that only declares its Durable Object
+class (`PaymentSignerJournal` for an attester, `PrizeSplitSignerJournal` for a
+split signer); the release then replaces it. The reason: `wrangler secret put` creates the Worker, from then on every release publishes
+it unpinned as a versioned upload, and Cloudflare refuses that upload (code
+10211) until the Durable Object class exists, which fails the attester
+publication and the static site. This
+is the 8 December 2026 lesson, met by all four EVM prize Workers.
+
+### Solana prize program operations
+
+The `slop-prize` program is deployed by `docs/solana-prize-deploy-runbook.md`.
+Its two Workers are `slop-prizes-solana-mainnet-attester` (the identity
+authority; it prepares wallet bindings and records committed awards) and
+`slop-prize-solana-mainnet-split-signer` (signs ready split and picks lists;
+no HTTP input). Do these steps in order.
+
+1. Make the two keys with the runbook's signing tool and store each seed
+   straight into its Worker by hidden input, printing only the public key:
+   `npx wrangler secret put SOLANA_SIGNER_SEED --name slop-prizes-solana-mainnet-attester < ~/slop-prize-keys/identity.seed`
+   and
+   `npx wrangler secret put SOLANA_SPLIT_SIGNER_SEED --name slop-prize-solana-mainnet-split-signer < ~/slop-prize-keys/split.seed`,
+   with `CLOUDFLARE_ACCOUNT_ID` set to the Eliza Labs account. Store
+   `PAYMENT_RPC_URLS` (with a `solana-mainnet` entry) on both the same way.
+   The escrow identity authority
+   `Eq6tYrPnkhj3hLmSZUL9xUWjkZ3Y5j3naBAJyQyKMYzS`, the prize identity
+   authority and the split signer are three different keys, and neither
+   prize key is the registrar or the fee recipient: the release refuses a
+   plan otherwise.
+2. Immediately after each `wrangler secret put` above, in the same sitting
+   and before any further release of `main`, give that Worker the one plain
+   placeholder deploy described above: `secret put` creates the Worker, from
+   then on every release publishes it unpinned as a versioned upload, and
+   Cloudflare refuses that upload (code 10211) until the Durable Object class
+   exists, which fails the attester publication and the static site.
+3. Hold SOL: the identity authority pays the fee and rent of every wallet
+   binding, about 0.0015 SOL each; the keeper pays about 0.0006 SOL per award
+   committed, plus the rent of its staging account while a split is staged,
+   which `close_staging` and `propose_split` return.
+4. Open the reviewed-record pull request: it adds the program to
+   `REVIEWED_SOLANA_PRIZE_PROGRAMS` in `packages/platform/src/chain/reviewed.ts`
+   (program ID, source commit, code SHA-256, registrar, identity authority,
+   split signer, fee recipient, network domain, binding delay) with a test
+   that the record's `codeSha256` equals the SHA-256 of the CI-built program
+   artifact at the record's `sourceCommit`. The site needs no configuration
+   change: the release binds `PRIZE_SOLANA_IDENTITY_ATTESTER` to the site
+   once the Solana prize attester runs with pins, and drops that binding from
+   `apps/app/wrangler/pages.production.jsonc` if one is written there. Until
+   the record is released the two Workers run with no pins and no schedule,
+   their secrets stay optional, and the release never creates them.
+   Removing a program from `REVIEWED_SOLANA_PRIZE_PROGRAMS` refuses every
+   release while any registered prize of that program is still in the
+   registry snapshot, so retire a program only after its prizes are delisted.
+5. Give the Solana keeper on toonbox `prizeVaultsFromSite: "https://slop.cash"`
+   (or a `prizeVaults` entry whose `network` is `solana-mainnet` and whose
+   `vault` is the base58 prize address) and, if wanted, `prizePerRun`, the
+   bound on prize transactions per run (default `perRun`). The keeper key
+   must hold no role on the prize: not the identity authority, split signer,
+   owner, registrar or fee recipient. Its `gas.perTransaction` must cover the
+   network fee plus a rent quote of 437 bytes for each writable account a
+   transaction creates.
+6. A split left uncommitted 24 hours after its 72-hour review fails the
+   keeper run on purpose (`split_uncommitted`), so the run pages until it is
+   committed.
 
 ### Token-2022 owner vault setup upgrade (28 October 2026)
 
@@ -1159,8 +1309,9 @@ watches those Worker logs. The hourly
 (`node apps/operations/dist/programs/main.js watch production`, on `main` only)
 detects one consequence from outside: it reads every vault in the public
 registry and fails when its cached finalized snapshot from
-`GET /api/v1/payments/projects/<id>/vault` is missing or older than the
-`staleAfterMs` that the response publishes. It also
+`GET /api/v1/payments/projects/<id>/vault` is missing, older than the
+`staleAfterMs` that the response publishes, or observed more than five
+minutes in the future (beyond the allowed clock skew). It also
 fails when `https://slop.cash/`, `GET /api/v1/projects` or
 `https://slopbot.slop.cash/health` returns a non-2xx status or does not answer
 within 20 seconds. It does not retry, uses no credentials, reads no chain RPC
@@ -1603,6 +1754,13 @@ receipts at their own blocks. Confirm V2 availability and that cached totals
 include pending monthly funds. Record both block numbers and hashes on the
 network release issue. Then complete section 3's separate first-payout and
 reconciliation gates.
+
+For the remaining live vaults on any network, `qualify upgrade plan
+<target.json> <pool-funding.json> <plan.json>` in `apps/operations` writes the
+unsigned steps, and `qualify upgrade verify <plan.json> <pool-funding.json>
+<report.json>` checks every vault after the owner signs. Both only read. The
+target file, the checks and the Solana order are in
+[upgradeVerification.md](../../spec/operations/upgradeVerification.md).
 
 ### 4.10 Recovery
 

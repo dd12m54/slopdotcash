@@ -623,6 +623,7 @@ describe("Administrators handle exceptions and restrictions", () => {
     await site.click(named("button", "Save revision 2"));
     await expect.poll(async () => (await lastRevision(id))?.revision, { timeout: 30_000 }).toBe(2);
     expect(await lastRevision(id)).toMatchObject({ actor_github_login: users.root.login });
+    await at(`/admin?project=${encodeURIComponent(id)}`);
     await site.open(editor);
     await shown(field("Project name")).toMatchObject({ value: "Governed by admins" });
     await shown(named("checkbox", "Featured")).toMatchObject({ disabled: false });
@@ -858,6 +859,15 @@ describe("Edit the month's awards with public, noticed cuts", () => {
     await site.fill(award, "1");
     await shown(reason).toMatchObject({ visible: true });
     await site.fill(reason, "Too short.");
+    await shown(save).toMatchObject({ disabled: true });
+    const emoji = "\u{1F600}";
+    await site.fill(reason, emoji.repeat(10));
+    await shown(save).toMatchObject({ disabled: true });
+    await site.fill(reason, `  ${emoji.repeat(20)}  `);
+    await shown(save).toMatchObject({ disabled: false });
+    await site.fill(reason, emoji.repeat(300));
+    await shown(save).toMatchObject({ disabled: false });
+    await site.fill(reason, emoji.repeat(501));
     await shown(save).toMatchObject({ disabled: true });
     const why = "The second half of the change duplicated work already merged in October.";
     await site.fill(reason, why);
