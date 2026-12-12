@@ -6,10 +6,12 @@ export type LineKind = "story" | "rule" | "open" | "open quint" | "close" | "qui
 /**
  * The ATX heading a line is, as a Markdown viewer reads it: up to three spaces of indent, one to six `#`, then a
  * space, a tab or the end of the line, and a closing run of `#`s after a space or tab is no part of the title.
- * Four spaces of indent is an indented code block, and `##Story` is prose, to a viewer and here alike.
+ * Four spaces of indent is an indented code block, and `##Story` is prose, to a viewer and here alike. A trailing
+ * `\r` is the rest of a CRLF line ending, not part of the heading: the studio outline reads a spec's raw text, so
+ * its lines keep that `\r` for the byte-for-byte round-trip, and a viewer reads the heading either way.
  */
 export function headingOf(line: string): { level: number; title: string } | undefined {
-  const match = /^ {0,3}(#{1,6})(?:[ \t]+(.*))?$/.exec(line);
+  const match = /^ {0,3}(#{1,6})(?:[ \t]+(.*))?$/.exec(line.endsWith("\r") ? line.slice(0, -1) : line);
   if (!match) return undefined;
   const written = (match[2] ?? "").trim();
   const title = /^#+$/.test(written) ? "" : written.replace(/[ \t]+#+$/, "").trim();
@@ -27,7 +29,9 @@ export function headingOf(line: string): { level: number; title: string } | unde
 export function scanSpec(text: string): { text: string; kind: LineKind }[] {
   let fence: { mark: string; quint: boolean } | undefined;
   return text.split("\n").map((text) => {
-    const marker = text.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+    // A CRLF line keeps its `\r` in `text` for the outline's round-trip; it is no part of a fence or a heading.
+    const line = text.endsWith("\r") ? text.slice(0, -1) : text;
+    const marker = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
     if (fence && marker && marker[1][0] === fence.mark[0] && marker[1].length >= fence.mark.length && !marker[2].trim()) {
       fence = undefined;
       return { text, kind: "close" };
@@ -37,7 +41,7 @@ export function scanSpec(text: string): { text: string; kind: LineKind }[] {
       fence = { mark: marker[1], quint: marker[2].trim().split(/\s+/)[0] === "quint" };
       return { text, kind: fence.quint ? "open quint" : "open" };
     }
-    const level = headingOf(text)?.level;
+    const level = headingOf(line)?.level;
     return { text, kind: level === 2 ? "story" : level === 3 ? "rule" : "prose" };
   });
 }
