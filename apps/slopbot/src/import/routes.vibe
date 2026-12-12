@@ -82,7 +82,7 @@ interface Diagnosis {
 }
 
 function mediaTypeOf(request: HttpServerRequest.HttpServerRequest) {
-  return (request.headers["content-type"] ?? "").split(";")[0] ?? ""
+  return ((request.headers["content-type"] ?? "").split(";")[0] ?? "").trim().toLowerCase()
 }
 
 effect function submission(mediaType: string, contentType: string, observe: IntakeObserver) {
@@ -146,7 +146,18 @@ effect function importAnswer() {
 }
 
 function acceptsStream(request: HttpServerRequest.HttpServerRequest) {
-  return (request.headers.accept ?? "").split(",").some((type) => type.trim() === importStreamMediaType)
+  for (const range of (request.headers.accept ?? "").split(",")) {
+    const [type, ...params] = range.split(";")
+    if ((type ?? "").trim().toLowerCase() !== importStreamMediaType) continue
+    let quality: string | undefined
+    for (const param of params) {
+      const eq = param.indexOf("=")
+      if (eq >= 0 && param.slice(0, eq).trim().toLowerCase() === "q") quality = param.slice(eq + 1).trim()
+    }
+    if (quality === undefined) return true
+    if (/^(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/u.test(quality) && Number(quality) > 0) return true
+  }
+  return false
 }
 
 const notPublished: Terminal = { status: 409, body: { error: postSlopbotValueImport.assessmentNotPublished.error } }
