@@ -246,6 +246,30 @@ describe("qa/runners parsers and selection", () => {
     );
     expect(nextestPrefixed[0]).toMatchObject({ fullName: "test_flow", title: "test_flow", status: "passed" });
 
+    const nextestRetried = parseCargoNextestJson([
+      JSON.stringify({ type: "test", event: "ok", name: "auth::flow@stress-0$tests::flaky#2", exec_time: 0.01 }),
+      JSON.stringify({
+        type: "test",
+        event: "failed",
+        name: "auth::flow$tests::flaky_fail#3",
+        exec_time: 0.02,
+        reason: "flaky test treated as failure",
+      }),
+      JSON.stringify({
+        type: "test",
+        event: "failed",
+        name: "auth::flow$tests::slow",
+        exec_time: 1,
+        reason: "time limit exceeded",
+      }),
+      JSON.stringify({ type: "test", event: "ok", name: "auth::flow$tests::case#alpha", exec_time: 0.01 }),
+    ].join("\n"));
+    expect(nextestRetried[0]).toMatchObject({ fullName: "tests::flaky", title: "flaky", status: "passed" });
+    expect(nextestRetried[1]).toMatchObject({ fullName: "tests::flaky_fail", title: "flaky_fail", status: "failed" });
+    expect(nextestRetried[1]!.failureMessages[0]).toContain("flaky test treated as failure");
+    expect(nextestRetried[2]!.failureMessages[0]).toContain("time limit exceeded");
+    expect(nextestRetried[3]).toMatchObject({ fullName: "tests::case#alpha", title: "case#alpha", status: "passed" });
+
     const pyEnv = buildQaPytestEnv(root);
     expect(pyEnv.PYTHONPYCACHEPREFIX).toBe(path.join(root, ".spec-cache", "pycache"));
     expect(pyEnv.PYTHONDONTWRITEBYTECODE).toBeUndefined();

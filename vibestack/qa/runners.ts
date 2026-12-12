@@ -822,13 +822,13 @@ interface NextestParsedEvent {
 
 function extractNextestBinaryTarget(rawName: string): { readonly binaryTarget?: string; readonly testName: string } {
   const dollar = rawName.indexOf("$");
-  if (dollar <= 0) return { testName: rawName };
-  const binaryId = rawName.slice(0, dollar);
-  const testName = rawName.slice(dollar + 1) || rawName;
+  if (dollar <= 0) return { testName: rawName.replace(/#\d+$/u, "") || rawName };
+  const binaryId = rawName.slice(0, dollar).replace(/@stress-\d+$/u, "");
+  const testName = (rawName.slice(dollar + 1) || rawName).replace(/#\d+$/u, "");
   const sep = binaryId.lastIndexOf("::");
   return {
     binaryTarget: sep >= 0 ? binaryId.slice(sep + 2) : "lib",
-    testName,
+    testName: testName || rawName,
   };
 }
 
@@ -865,6 +865,7 @@ function parseCargoNextestJsonWithTargets(stdout: string): NextestParsedEvent[] 
       const out = [
         typeof evt.stdout === "string" ? evt.stdout.trim() : "",
         typeof evt.stderr === "string" ? evt.stderr.trim() : "",
+        typeof evt.reason === "string" ? evt.reason.trim() : "",
       ].filter(Boolean).join("\n");
       failureMessages.push(out || `${fullName} failed`);
     }
