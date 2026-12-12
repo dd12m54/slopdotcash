@@ -6,6 +6,7 @@ import { type Chain, isChain } from "@repo/settlement/kernels/networks";
 import { referrerOf } from "../../../flows/projects/draftStore.vibe";
 import type { RepositoryLookup } from "@repo/backend/client";
 import {
+  boundedContribution,
   boundedText,
   emptyProposal,
   type FundingChoice,
@@ -59,6 +60,10 @@ export type Lookup =
 
 const noSuggestion: Suggested = { name: "", headline: "", goal: "", criteria: "" };
 const notAttempted = [false, false, false] as const;
+const commitOf = (facts: RepositoryLookup | undefined, branch: string): string =>
+  facts !== undefined && Object.hasOwn(facts.branchCommits, branch)
+    ? (facts.branchCommits[branch] ?? "")
+    : "";
 const githubLogin = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/u;
 const gitSha = /^[0-9a-f]{40}$/u;
 const fileDigest = /^[0-9a-f]{64}$/u;
@@ -176,7 +181,7 @@ export function withRepository(wizard: Wizard, repository: string): Wizard {
 /** @throws {never} */
 export function withField(wizard: Wizard, field: Exclude<ProposalField, "repository">, value: string, facts: RepositoryLookup | undefined): Wizard {
   const current = wizard.proposal;
-  const branch = field === "integrationBranch" ? { sourceCommit: facts?.branchCommits?.[value] ?? "" } : {};
+  const branch = field === "integrationBranch" ? { sourceCommit: commitOf(facts, value) } : {};
   const funding =
     field !== "fundingMode"
       ? {}
@@ -219,7 +224,7 @@ export function withFacts(wizard: Wizard, key: string, facts: RepositoryLookup):
       repositoryNumericId: facts.numericId,
       repositoryNodeId: facts.nodeId,
       integrationBranch: branch,
-      sourceCommit: facts.branchCommits[branch] ?? "",
+      sourceCommit: commitOf(facts, branch),
       stewardKind: facts.owner.kind,
       stewardLogin: facts.owner.login,
       stewardActorId: facts.owner.actorId,
@@ -278,6 +283,10 @@ export function poolOf(proposal: Proposal): MonthlyPoolValue {
 
 function lengthError(value: string, minimum: number, maximum: number): string | undefined {
   return boundedText(value, minimum, maximum) ? undefined : `Enter ${minimum} to ${maximum} characters.`;
+}
+
+function contributionError(value: string, minimum: number, maximum: number): string | undefined {
+  return boundedContribution(value, minimum, maximum) ? undefined : `Enter ${minimum} to ${maximum} characters.`;
 }
 
 function linkError(input: LinkInput): string | undefined {
@@ -373,7 +382,7 @@ function legalErrors(p: Proposal): FieldErrors {
     if (p.stewardKind === "dao") errors.copyrightModel = "Not available for a DAO steward.";
   }
   if (p.inboundMode !== "unknown") {
-    if (!immutableProposalTermsUrl(p.inboundTermsUrl, p.repository, p.inboundCommit)) errors.inboundTermsUrl = "Use this repo's GitHub blob URL at that commit.";
+    if (!immutableProposalTermsUrl(p.inboundTermsUrl.trim(), p.repository, p.inboundCommit)) errors.inboundTermsUrl = "Use this repo's GitHub blob URL at that commit.";
     if (!gitSha.test(p.inboundCommit)) errors.inboundCommit = "Enter a 40-character commit SHA.";
     if (!fileDigest.test(p.inboundDigest)) errors.inboundDigest = "Enter a 64-character SHA-256.";
     const version = lengthError(p.inboundVersion, 1, 80);
@@ -384,7 +393,7 @@ function legalErrors(p: Proposal): FieldErrors {
   if (p.copyrightModel === "sponsor-owned" || p.inboundMode === "assignment") {
     const assignee = lengthError(p.assignmentAssignee, 2, 240);
     if (assignee) errors.assignmentAssignee = assignee;
-    if (!safeProposalHttpsUrl(p.assignmentUrl)) errors.assignmentUrl = "Enter an https URL.";
+    if (!safeProposalHttpsUrl(p.assignmentUrl.trim())) errors.assignmentUrl = "Enter an https URL.";
     if (!fileDigest.test(p.assignmentDigest)) errors.assignmentDigest = "Enter a 64-character SHA-256.";
     const version = lengthError(p.assignmentVersion, 1, 80);
     if (version) errors.assignmentVersion = version;
@@ -406,10 +415,10 @@ export function proposalErrors(p: Proposal, nowMs?: number): FieldErrors {
     ["name", lengthError(p.name, 2, 80)],
     ["headline", lengthError(p.headline, 8, 120)],
     ["goal", lengthError(p.goal, 24, 600)],
-    ["criteria", lengthError(p.criteria, 6, 2_000)],
+    ["criteria", contributionError(p.criteria, 6, 2_000)],
     ["website", linkError(normalizeWebsiteInput(p.website))],
     ["x", linkError(normalizeXInput(p.x))],
-    ...skillRuleFields.map((field) => [field, p[field].trim() === "" ? undefined : lengthError(p[field], 1, 2_000)] as const),
+    ...skillRuleFields.map((field) => [field, p[field].trim() === "" ? undefined : contributionError(p[field], 1, 2_000)] as const),
   ] as const;
   for (const [field, error] of lengths) if (error) errors[field] = error;
   Object.assign(errors, legalErrors(p), rewardErrors(p, nowMs));
