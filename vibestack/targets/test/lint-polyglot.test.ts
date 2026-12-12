@@ -460,6 +460,44 @@ describe("lintPolyglotOwner (Solidity linter)", () => {
       [16, "solidity/selfdestruct"],
     ]);
   });
+
+  it("catches call-options delegatecall/callcode and Yul delegatecall after brace strings", async () => {
+    const dir = makeProject("vs-lint-sol-options-", {
+      "src/Vault.sol": [
+        "// SPDX-License-Identifier: MIT",
+        "pragma solidity ^0.8.28;",
+        "contract Vault {",
+        "    function options(address target, bytes memory data) external {",
+        "        (bool a, ) = target.delegatecall{gas: 100000}(data);",
+        "        (bool b, ) = target.callcode{gas: 100000}(data);",
+        "        (bool c, ) = target.delegatecall",
+        "            {gas: 100000}",
+        "            (data);",
+        "        (bool d, ) = target.call{value: 1}(data);",
+        "        // @audit trusted immutable implementation",
+        "        (bool e, ) = target.delegatecall{gas: 100000}(data);",
+        "    }",
+        "    function yulStrings(address target, bytes memory data) external {",
+        "        assembly {",
+        '            let s := "}"',
+        '            let t := "{"',
+        "            let ok := delegatecall(gas(), target, add(data, 32), mload(data), 0, 0)",
+        "            let o := origin()",
+        "        }",
+        "    }",
+        "}",
+      ].join("\n"),
+    });
+    const res = await lintPolyglotOwner(dir, "solidity");
+    expect(res.ok).toBe(false);
+    expect(res.issues.map((i) => [i.line, i.rule])).toEqual([
+      [5, "solidity/delegatecall"],
+      [6, "solidity/delegatecall"],
+      [7, "solidity/delegatecall"],
+      [18, "solidity/delegatecall"],
+      [19, "solidity/tx-origin"],
+    ]);
+  });
 });
 
 describe("checkPolyglotTestFiles (static test rules across Rust and Python)", () => {
