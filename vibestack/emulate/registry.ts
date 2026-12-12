@@ -1658,6 +1658,12 @@ export function auditExternalServices(root: string, options?: AuditExternalServi
     const ext = path.extname(relFile).toLowerCase();
     const content = fs.readFileSync(path.join(resolvedRoot, relFile), "utf8");
     const lines = stripCommentsPreservingLines(content, ext);
+    const hasJavaNetHttp =
+      ext === ".java" &&
+      lines.some(
+        (l) =>
+          /^\s*import\s+(?:static\s+)?java\.net\.http(?:\.|;)/.test(l) || /\bjava\.net\.http\.HttpClient\b/.test(l),
+      );
     for (let i = 0; i < lines.length; i += 1) {
       const line = lines[i]!;
       if (!line.trim()) continue;
@@ -1728,10 +1734,10 @@ export function auditExternalServices(root: string, options?: AuditExternalServi
           const httpClient = inferHttpClientFromJvmImport(impPath);
           if (httpClient) recordHttpClient(httpClient, impPath, relFile, lineNo);
         }
-        if (line.includes("OkHttpClient") || (ext === ".java" && line.includes("HttpClient"))) {
+        if (line.includes("OkHttpClient") || (hasJavaNetHttp && line.includes("HttpClient"))) {
           JVM_HTTP_RE.lastIndex = 0;
           for (const match of line.matchAll(JVM_HTTP_RE)) {
-            if (match[1] === "HttpClient" && ext !== ".java") continue;
+            if (match[1] === "HttpClient" && !hasJavaNetHttp) continue;
             recordHttpClient(match[1] === "OkHttpClient" ? "okhttp3" : "java.net.http", match[1]!, relFile, lineNo);
           }
         }

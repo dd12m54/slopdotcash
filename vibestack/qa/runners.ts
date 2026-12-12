@@ -354,27 +354,82 @@ function findSpanBraceEnd(lines: readonly string[], startIdx: number): number {
   return lines.length;
 }
 
-const JVM_TEST_ANNOTATION_RE =
-  /^@(?:[A-Za-z_][A-Za-z0-9_]*\.)*(?:Test|ParameterizedTest|RepeatedTest|TestFactory|TestTemplate)\b/;
-const JVM_ANNOTATION_PREFIX_RE = /^@[A-Za-z_][A-Za-z0-9_.]*(?:\s*\([^)]*\))?\s*/;
+const JVM_TEST_ANNOTATIONS = new Set(["Test", "ParameterizedTest", "RepeatedTest", "TestFactory", "TestTemplate"]);
+const JVM_ANNOTATION_NAME_RE = /^@([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)/;
 
 /** Test methods of a Gradle test file: Kotlin `fun` and Java method declarations under a JUnit test annotation. */
 function scanJvmTestFns(lines: readonly string[]): { name: string; lineIdx: number }[] {
   const found: { name: string; lineIdx: number }[] = [];
   let sawTestAnno = false;
+  let annoDepth = 0;
+  let annoQuote: string | null = null;
+  let annoBlockComment = false;
+  const consumeAnnoArgs = (text: string, from: number): number => {
+    for (let idx = from; idx < text.length; idx += 1) {
+      const ch = text[idx]!;
+      if (annoBlockComment) {
+        if (text.startsWith("*/", idx)) {
+          annoBlockComment = false;
+          idx += 1;
+        }
+        continue;
+      }
+      if (annoQuote) {
+        if (ch === "\\") {
+          idx += 1;
+        } else if (annoQuote === '"""' && text.startsWith('"""', idx)) {
+          annoQuote = null;
+          idx += 2;
+        } else if (annoQuote !== '"""' && ch === annoQuote) {
+          annoQuote = null;
+        }
+        continue;
+      }
+      if (text.startsWith("//", idx)) return -1;
+      if (text.startsWith("/*", idx)) {
+        annoBlockComment = true;
+        idx += 1;
+        continue;
+      }
+      if (text.startsWith('"""', idx)) {
+        annoQuote = '"""';
+        idx += 2;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        annoQuote = ch;
+        continue;
+      }
+      if (ch === "(") annoDepth += 1;
+      else if (ch === ")") {
+        annoDepth -= 1;
+        if (annoDepth === 0) return idx + 1;
+      }
+    }
+    return -1;
+  };
   for (let i = 0; i < lines.length; i += 1) {
     let rest = lines[i]!.trim();
-    if (JVM_TEST_ANNOTATION_RE.test(rest)) {
-      sawTestAnno = true;
-      rest = rest.replace(JVM_ANNOTATION_PREFIX_RE, "");
-      while (rest.startsWith("@")) {
-        const stripped = rest.replace(JVM_ANNOTATION_PREFIX_RE, "");
-        if (stripped === rest) break;
-        rest = stripped;
-      }
-      if (!rest) continue;
+    if (annoDepth > 0) {
+      const end = consumeAnnoArgs(rest, 0);
+      if (end < 0) continue;
+      rest = rest.slice(end).trim();
     }
-    if (!sawTestAnno) continue;
+    while (rest.startsWith("@")) {
+      const nameMatch = JVM_ANNOTATION_NAME_RE.exec(rest);
+      if (!nameMatch) break;
+      if (JVM_TEST_ANNOTATIONS.has(nameMatch[1]!.split(".").at(-1)!)) sawTestAnno = true;
+      rest = rest.slice(nameMatch[0].length).trimStart();
+      if (!rest.startsWith("(")) continue;
+      annoDepth = 0;
+      const end = consumeAnnoArgs(rest, 0);
+      if (end < 0) {
+        rest = "";
+        break;
+      }
+      rest = rest.slice(end).trim();
+    }
+    if (!rest || !sawTestAnno) continue;
     const fnMatch =
       /^(?:(?:public|internal|override|suspend)\s+)*fun\s+(?:`([^`]+)`|([A-Za-z_][A-Za-z0-9_]*))\s*\(/.exec(rest) ??
       /^(?:(?:public|private|protected|static|final|synchronized)\s+)*(?:<[^>]+>\s*)?(?:void|[A-Za-z_$][A-Za-z0-9_$.]*(?:<[^;{}]*>)?(?:\[\])?)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\(/.exec(rest);

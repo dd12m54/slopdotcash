@@ -886,10 +886,38 @@ describe("emulate/registry", () => {
       ].join("\n"),
     );
 
+    fs.writeFileSync(
+      path.join(javaDir, "Legacy.java"),
+      [
+        "package app;",
+        "",
+        "import org.apache.http.client.HttpClient;",
+        "",
+        "public final class Legacy {",
+        "  HttpClient http;",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    fs.writeFileSync(
+      path.join(javaDir, "Qualified.java"),
+      ["package app;", "", "public final class Qualified {", "  java.net.http.HttpClient http;", "}", ""].join("\n"),
+    );
+
     const audit = auditExternalServices(root);
-    expect(audit.scannedFiles).toBe(1);
+    expect(audit.scannedFiles).toBe(3);
     expect(audit.uncovered.map((s) => s.service).sort()).toEqual(["stripe", "twilio"]);
-    expect([...new Set(audit.httpClients.map((c) => c.service))].sort()).toEqual(["java.net.http", "okhttp3"]);
+    expect([...new Set(audit.httpClients.map((c) => c.service))].sort()).toEqual([
+      "apache-http",
+      "java.net.http",
+      "okhttp3",
+    ]);
+    expect(
+      [...new Set(audit.httpClients.filter((c) => c.file.endsWith("Legacy.java")).map((c) => c.service))],
+    ).toEqual(["apache-http"]);
+    expect(
+      [...new Set(audit.httpClients.filter((c) => c.file.endsWith("Qualified.java")).map((c) => c.service))],
+    ).toEqual(["java.net.http"]);
   });
 
   it("wraps a Fetch-compatible (@emulators/core style) handler with control plane and fault injection", async () => {
