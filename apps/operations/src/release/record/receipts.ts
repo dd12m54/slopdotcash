@@ -1,13 +1,13 @@
-// spec/operations/recordPublication.md, "Every release rebuilds /data/record.json without failing the release and never drops a published receipt"; spec/frontend/recordPages.md, "A member's row shows their name only when they chose to be named, and every other row is unnamed and still counted"; spec/settlement/money.md, "Each fee rate is named once"
+// spec/operations/recordPublication.md, "Every release rebuilds /data/record.json without failing the release and never drops a published receipt"; spec/frontend/recordPages.md, "A member's row shows their name only when they chose to be named, and every other row is unnamed and still counted"; spec/settlement/money.md, "Each fee rate is named once"; spec/settlement/money.md, "The project pool fee follows the reward month: 2% through December 2026 and 10% from January 2027"
 import { isSignature } from "@repo/platform/chain/solanaWire";
-import { basisPointsScale, historicalFeeBasisPoints } from "../../../gen/settlement__money.ts";
+import { basisPointsScale, poolFeeBasisPoints } from "../../../gen/settlement__money.ts";
+import { TEAM_GITHUB_IDS } from "@repo/platform/team";
 import type { JsonFetcher } from "./agg.ts";
 
 export const PAY_API = "https://slop.cash/api/v1/payments";
 export const PROJECTS_URL = "https://slop.cash/api/v1/projects";
 export const MERGE_URL = "https://slop.cash/api/v1/merge-activity";
 export const RECEIPTS_PAGE = "https://slop.cash/receipts";
-export const TEAM_IDS = ["18633264", "202660855"] as const;
 export const SETTLE_MS = 30 * 60 * 1000;
 export const MAX_PAGES = 50;
 
@@ -47,6 +47,10 @@ export const NETWORKS: Readonly<Record<string, NetworkInfo>> = {
   },
 };
 
+function networkOf(network: string): NetworkInfo | undefined {
+  return Object.hasOwn(NETWORKS, network) ? NETWORKS[network] : undefined;
+}
+
 export const STABLE: Readonly<Record<string, string>> = {
   "base-mainnet|0x833589fcd6edb6e08f4c7c32d4f71b54bda02913": "USDC",
   "ethereum|0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48": "USDC",
@@ -75,7 +79,7 @@ function minor(v: unknown): bigint | null {
 }
 
 function assetKey(network: string, address: string): string {
-  return `${network}|${NETWORKS[network]?.kind === "solana" ? address : address.toLowerCase()}`;
+  return `${network}|${networkOf(network)?.kind === "solana" ? address : address.toLowerCase()}`;
 }
 
 export function groupKey(projectId: string, month: string, network: string, assetAddress: string): string {
@@ -93,8 +97,8 @@ export function amount(minorUnits: bigint | number | string, decimals: number): 
   return frac === "00" ? whole : `${whole}.${frac}`;
 }
 
-export function feeOn(net: bigint | number | string): bigint {
-  const rate = BigInt(historicalFeeBasisPoints);
+export function feeOn(net: bigint | number | string, month: string | null): bigint {
+  const rate = BigInt(poolFeeBasisPoints(Number(month?.replace("-", "") ?? 0)));
   const kept = BigInt(basisPointsScale) - rate;
   return (BigInt(net) * rate + kept - 1n) / kept;
 }
@@ -157,7 +161,7 @@ export function assetOf(projectInput: unknown, network: string, address: string)
   const project = asRecord(projectInput);
   const asset = asRecord(project?.rewardAsset);
   if (asset !== null && typeof asset.address === "string") {
-    const same = NETWORKS[network]?.kind === "solana"
+    const same = networkOf(network)?.kind === "solana"
       ? asset.address === address
       : asset.address.toLowerCase() === address.toLowerCase();
     if (same && typeof asset.symbol === "string" && SYMBOL.test(asset.symbol)) {
@@ -258,7 +262,7 @@ export function receiptsFrom(input: ReceiptsFromInput): ReadonlyArray<ReceiptIte
   const { payments, recipients, projects, totals, confirmed, now } = input;
   const merges = input.merges ?? new Map<string, unknown>();
   const previous = input.previous ?? [];
-  const teamIds = input.teamIds ?? TEAM_IDS;
+  const teamIds = input.teamIds ?? TEAM_GITHUB_IDS;
   const nowIso = now.toISOString();
   const before = new Map<string, ReceiptItem>(
     previous.map((r) => [groupKey(r.projectId, r.month, r.network, r.assetAddress), r]),
@@ -270,7 +274,7 @@ export function receiptsFrom(input: ReceiptsFromInput): ReadonlyArray<ReceiptIte
     const existingPublic = publicByAsset.get(ak);
     if (existingPublic === undefined) publicByAsset.set(ak, [p]);
     else existingPublic.push(p);
-    if (p.month === null || NETWORKS[p.network] === undefined) continue;
+    if (p.month === null || networkOf(p.network) === undefined) continue;
     const key = groupKey(p.projectId, p.month, p.network, p.asset);
     const existingGroup = groups.get(key);
     if (existingGroup === undefined) groups.set(key, [p]);
@@ -278,6 +282,7 @@ export function receiptsFrom(input: ReceiptsFromInput): ReadonlyArray<ReceiptIte
   }
   const out: ReceiptItem[] = [];
   const anchors = new Set<string>();
+  const reservedAnchors = new Set(previous.map((r) => r.anchor).filter((a) => a !== ""));
   const keys = [...groups.keys()].sort((a, b) => {
     const fa = (groups.get(a) ?? []).map((p) => p.indexedAt).sort()[0] ?? "";
     const fb = (groups.get(b) ?? []).map((p) => p.indexedAt).sort()[0] ?? "";
@@ -292,7 +297,7 @@ export function receiptsFrom(input: ReceiptsFromInput): ReadonlyArray<ReceiptIte
     const firstRow = rows[0];
     if (firstRow === undefined || firstRow.month === null) continue;
     const { projectId, month, network, asset, decimals } = firstRow;
-    const net = NETWORKS[network];
+    const net = networkOf(network);
     if (net === undefined) continue;
     const project = projects.get(projectId);
     const excluded = new Set<string>(teamIds);
@@ -348,18 +353,25 @@ export function receiptsFrom(input: ReceiptsFromInput): ReadonlyArray<ReceiptIte
       a.minor > b.minor ? -1 : a.minor < b.minor ? 1 : String(a.login).localeCompare(String(b.login)),
     );
     const totalMinor = finalPayments.reduce((sum, p) => sum + p.net, 0n);
-    const feeMinor = finalPayments.reduce((sum, p) => sum + feeOn(p.net), 0n);
+    const feeMinor = finalPayments.reduce((sum, p) => sum + feeOn(p.net, p.month), 0n);
     const allPublic = publicByAsset.get(`${projectId}|${network}|${asset}`) ?? [];
     const publicNet = allPublic.reduce((sum, p) => sum + p.net, 0n);
-    const publicFees = allPublic.reduce((sum, p) => sum + feeOn(p.net), 0n);
+    const publicFees = allPublic.reduce((sum, p) => sum + feeOn(p.net, p.month), 0n);
     const privateRecords = tot !== undefined ? tot.paid > publicNet : Boolean(prev?.privateRecords);
     const feeExact = tot !== undefined && !privateRecords && tot.fees === publicFees;
-    const ownMinor = own.reduce((sum, p) => sum + p.net, 0n);
+    const finalOwn = own.filter(isFinal);
+    const ownMinor = finalOwn.reduce((sum, p) => sum + p.net, 0n);
     let anchor = prev?.anchor;
     if (anchor === undefined || anchor === "" || anchors.has(anchor)) {
+      const taken = (candidate: string) => anchors.has(candidate) || reservedAnchors.has(candidate);
       anchor = `${projectId}-${month}`;
-      if (anchors.has(anchor)) anchor = `${projectId}-${month}-${network}`;
-      if (anchors.has(anchor)) anchor = `${projectId}-${month}-${network}-${symbol.toLowerCase()}`;
+      if (taken(anchor)) anchor = `${projectId}-${month}-${network}`;
+      if (taken(anchor)) anchor = `${projectId}-${month}-${network}-${symbol.toLowerCase()}`;
+      let suffix = 2;
+      while (taken(anchor)) {
+        anchor = `${projectId}-${month}-${network}-${symbol.toLowerCase()}-${suffix}`;
+        suffix += 1;
+      }
     }
     anchors.add(anchor);
     const projectName = asRecord(project)?.name;
@@ -386,7 +398,7 @@ export function receiptsFrom(input: ReceiptsFromInput): ReadonlyArray<ReceiptIte
         received: amount(r.minor, decimals),
         transactions: r.txs.map((t) => ({ id: t, url: net.tx + t })),
       })),
-      own: own.length > 0 ? { payments: own.length, total: amount(ownMinor, decimals) } : null,
+      own: finalOwn.length > 0 ? { payments: finalOwn.length, total: amount(ownMinor, decimals) } : null,
       privateRecords,
       reserved: tot !== undefined ? (tot.reserved > 0n ? amount(tot.reserved, decimals) : null) : (prev?.reserved ?? null),
       firstSentAt: sortedTimes[0] ?? nowIso,
@@ -395,7 +407,28 @@ export function receiptsFrom(input: ReceiptsFromInput): ReadonlyArray<ReceiptIte
       merges: prev !== undefined ? (prev.merges ?? null) : mergeFigures(merges.get(projectId), nowIso),
     });
   }
-  return out;
+  return heldOnLatest(out);
+}
+
+export function heldOnLatest(items: ReadonlyArray<ReceiptItem>): ReadonlyArray<ReceiptItem> {
+  const heldKey = (item: ReceiptItem): string | null =>
+    typeof item.projectId === "string" &&
+    typeof item.network === "string" &&
+    typeof item.assetAddress === "string" &&
+    typeof item.month === "string"
+      ? `${item.projectId}|${assetKey(item.network, item.assetAddress)}`
+      : null;
+  const latestByAsset = new Map<string, ReceiptItem>();
+  for (const item of items) {
+    const key = heldKey(item);
+    if (key === null) continue;
+    const latest = latestByAsset.get(key);
+    if (latest === undefined || item.month > latest.month) latestByAsset.set(key, item);
+  }
+  return items.map((item) => {
+    const key = heldKey(item);
+    return key === null || latestByAsset.get(key) === item ? item : { ...item, reserved: null };
+  });
 }
 
 export async function walk(fetchJson: JsonFetcher, url: string): Promise<ReadonlyArray<unknown> | null> {
@@ -419,7 +452,7 @@ export async function walk(fetchJson: JsonFetcher, url: string): Promise<Readonl
 }
 
 export async function chainFinal(rpcCall: RpcCaller, network: string, tx: string): Promise<boolean> {
-  const net = NETWORKS[network];
+  const net = networkOf(network);
   if (net === undefined) return false;
   try {
     if (net.kind === "solana") {
@@ -473,7 +506,7 @@ export async function loadReceipts(
   }
 
   const recipients = new Map<string, ReceiptRecipientInfo>();
-  const monthly = payments.filter((p) => p.month !== null && NETWORKS[p.network] !== undefined);
+  const monthly = payments.filter((p) => p.month !== null && networkOf(p.network) !== undefined);
   if (monthly.length > 0) {
     const received = asRecord(await fetchJson(`${PAY_API}/received`));
     const people = received?.contributors;
@@ -505,7 +538,7 @@ export async function loadReceipts(
   for (const p of monthly) {
     const r = recipients.get(p.id);
     if (r === undefined || p.month === null) continue;
-    const excluded = new Set<string>(TEAM_IDS);
+    const excluded = new Set<string>(TEAM_GITHUB_IDS);
     const owner = ownerId(projects.get(p.projectId));
     if (owner !== null) excluded.add(owner);
     if (!excluded.has(r.actor)) {

@@ -2,7 +2,7 @@
 import type { PublicMember } from "@repo/backend/client";
 import { journalPenaltyAppliedThirds, type LeaderboardSnapshot } from "@repo/points/client";
 import type { CycleIndex } from "@repo/settlement/client";
-import { Alert, Button, cn, DataState, Disclosure, ExternalLink, Field, focusRing, Input, NotFound, shell, Skeleton, Status, target, Textarea } from "@repo/ui";
+import { Alert, Button, cn, DataState, Disclosure, ExternalLink, Field, focusRing, Input, NotFound, Select, shell, Skeleton, Status, target, Textarea } from "@repo/ui";
 import { profileCard, profileCardHeading, profileCardTitle } from "./ProfileActivity.tsx";
 import { Clock, Info, Mail, Wallet as WalletIcon } from "lucide-react";
 import { Cause, Effect, Exit, type Fiber, type ManagedRuntime, Stream } from "effect";
@@ -12,14 +12,14 @@ import { NotFoundHead } from "../../app/notFoundHead.ts";
 import type { PageProps } from "../../app/pages.ts";
 import type { PageRuntime } from "../../app/runtime.vibe";
 import { type ProfileActor, resolveProfileActor } from "../../projections/profile.ts";
-import { findHistoricalProject, findProjectByRepositoryId, Registry, type RegistryBoot } from "../../reads/registry.vibe";
+import { findHistoricalProject, findProject, findProjectByRepositoryId, Registry, type RegistryBoot } from "../../reads/registry.vibe";
 import type { Tier } from "../../platform/config.vibe";
 import type { MemberLookup } from "../../reads/points.vibe";
 import { readRecruitingProfile, requestRecruitingIntro } from "../account/recruitingApi.vibe";
 import type { Watch } from "../account/useView.ts";
 import type { Shown } from "../home/listing.ts";
 import { useShownRead } from "../projects/hooks.ts";
-import { formatMonth, projectName } from "../projects/index.ts";
+import { formatMonth, projectAsset, projectName } from "../projects/index.ts";
 import { loadRead, loadWork, type ProjectReads, type ProjectRuntime, projectReads, projectRuntime, type RepositoryRegistryOf, type ShownRead, type Work } from "../projects/reads.vibe";
 import { messageOf, retryOnce, type Settled, useAction, useOnce } from "../../app/hooks.ts";
 import { useBoundaryTime } from "../cycles/boundary.ts";
@@ -344,16 +344,18 @@ function Payments({ board, githubId, shares, cycles }: { board: Board; githubId:
   const scope = `actor:${githubId}`;
   const direct = useShownRead(board.section.direct, scope);
   const vault = useShownRead(board.reads.vault, scope);
-  return <ProfilePayments cycles={cycles ? shares : undefined} githubId={githubId} direct={direct} vault={vault} nameOf={(id) => projectName(board.boot, id)} nowMs={board.nowMs} tier={board.tier} />;
+  return <ProfilePayments cycles={cycles ? shares : undefined} githubId={githubId} direct={direct} vault={vault} nameOf={(id) => projectName(board.boot, id)} assetOf={(id) => projectAsset(board.boot, id)} nowMs={board.nowMs} tier={board.tier} />;
 }
 
-function Projects({ boot, standings, actor }: Pick<Board, "boot" | "standings"> & { actor: ProfileActor }) {
+export function Projects({ boot, standings, actor }: Pick<Board, "boot" | "standings"> & { actor: ProfileActor }) {
   const views = (standings?.views ?? []).filter((view) => view.leaders.some((leader) => leader.actor.id === actor.id));
   const first = views[0];
   if (first === undefined) return null;
   const named = views.map((view) => {
-    const record = findHistoricalProject(boot, view.project.id);
-    return { id: view.project.id, name: projectName(boot, view.project.id) ?? view.project.id, slug: typeof record?.slug === "string" ? record.slug : view.project.id };
+    const id = view.project.id;
+    const record = findHistoricalProject(boot, id);
+    const listed = findProject(boot, id);
+    return { id, name: typeof record?.name === "string" ? record.name : id, href: listed === undefined ? `/cycles?project=${encodeURIComponent(id)}` : `/projects/${typeof listed.slug === "string" ? listed.slug : id}` };
   });
   return (
     <section aria-label="Projects" className={profileCard}>
@@ -366,7 +368,7 @@ function Projects({ boot, standings, actor }: Pick<Board, "boot" | "standings"> 
           .sort((left, right) => left.name.localeCompare(right.name))
           .map((project) => (
             <li key={project.id}>
-              <a href={`/projects/${project.slug}`} className="rounded-sm font-bold text-foreground underline underline-offset-4 hover:decoration-2">
+              <a href={project.href} className="rounded-sm font-bold text-foreground underline underline-offset-4 hover:decoration-2">
                 {project.name}
               </a>
             </li>
@@ -412,6 +414,7 @@ function RecruitingCard({ runtime, login, signedIn, isOwn }: { runtime: PageRunt
   const read = useOnce(runtime, `recruiting-profile:${login.toLowerCase()}`, () => readRecruitingProfile(login));
   const [company, setCompany] = useState("");
   const [roleTitle, setRoleTitle] = useState("");
+  const [projectId, setProjectId] = useState("");
   const [message, setMessage] = useState("");
   const { busy, error, notice, setNotice, act } = useAction(runtime);
 
@@ -420,9 +423,10 @@ function RecruitingCard({ runtime, login, signedIn, isOwn }: { runtime: PageRunt
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    act(requestRecruitingIntro({ targetLogin: status.login, company, roleTitle, message }), () => {
+    act(requestRecruitingIntro({ targetLogin: status.login, company, roleTitle, message, ...(projectId === "" ? {} : { projectId }) }), () => {
       setCompany("");
       setRoleTitle("");
+      setProjectId("");
       setMessage("");
       setNotice(`Introduction sent to @${status.login}'s Slop Inbox.`);
     });
@@ -436,6 +440,19 @@ function RecruitingCard({ runtime, login, signedIn, isOwn }: { runtime: PageRunt
       </div>
       <div className="mt-4 flex flex-col gap-3">
         {status.languages.length > 0 ? <p className="text-sm text-foreground">Languages: {status.languages.join(", ")}</p> : null}
+        {status.projects.length > 0 ? (
+          <p className="text-sm text-foreground">
+            Projects:{" "}
+            {status.projects.map((project, index) => (
+              <span key={project}>
+                {index > 0 ? ", " : null}
+                <a href={`/projects/${encodeURIComponent(project)}`} className={linkClass}>
+                  {project}
+                </a>
+              </span>
+            ))}
+          </p>
+        ) : null}
         {status.note !== "" ? <p className="text-sm text-muted-foreground">{status.note}</p> : null}
         {isOwn ? (
           <a href="/account#recruiting" className={linkClass}>
@@ -450,6 +467,16 @@ function RecruitingCard({ runtime, login, signedIn, isOwn }: { runtime: PageRunt
               <Field label="Role">
                 <Input value={roleTitle} maxLength={100} placeholder="Staff Engineer" onChange={(event) => setRoleTitle(event.target.value)} />
               </Field>
+              {status.projects.length > 0 ? (
+                <Field label="Project (optional)">
+                  <Select value={projectId} onChange={(event) => setProjectId(event.target.value)}>
+                    <option value="">Any project</option>
+                    {status.projects.map((project) => (
+                      <option key={project} value={project}>{project}</option>
+                    ))}
+                  </Select>
+                </Field>
+              ) : null}
               <Field label="Message">
                 <Textarea value={message} maxLength={1000} rows={3} placeholder="Introduce your team and role. Delivered strictly to their Slop Inbox." onChange={(event) => setMessage(event.target.value)} />
               </Field>
@@ -462,7 +489,7 @@ function RecruitingCard({ runtime, login, signedIn, isOwn }: { runtime: PageRunt
             </form>
           </Disclosure>
         ) : (
-          <a href="/login" className={linkClass}>
+          <a href={`/login?next=${encodeURIComponent(`/contributors/${status.login}`)}`} className={linkClass}>
             Sign in to request an introduction via Slop Inbox
           </a>
         )}

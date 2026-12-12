@@ -3,23 +3,26 @@ import * as NodeServices from "@effect/platform-node/NodeServices"
 import type { D1Database } from "@repo/platform/bindings"
 import { webCrypto } from "@repo/platform/crypto"
 import { D1, d1, sql } from "@repo/platform/d1"
-import { sha256Of } from "@repo/platform/git/bytes"
+import { lossyText, parsedJson, sha256Of } from "@repo/platform/git/bytes"
 import { systemGit } from "@repo/platform/git"
 import { github } from "@repo/platform/github"
-import { githubApp } from "@repo/platform/github/app"
 import { outbound } from "@repo/platform/http"
 import { database, migrate, startWorker } from "@repo/platform/testing"
 import { GitHubWorld } from "@repo/platform/testing/github"
 import { migrationsDir } from "@repo/platform/testing/paths"
 import type { Journal, Revision } from "../src/kernels/records/canonical.ts"
 import { batchDigest, pointKey, pointRevisionId } from "../src/kernels/records/ids.vibe"
-import { type SourceAudit, digestText } from "../src/corrections/reviewed/packet.vibe"
+import { type HistoricalPacket, type SourceAudit, digestText, require } from "../src/corrections/reviewed/packet.vibe"
 import { type HistoricalAssessmentCatalog, type HistoricalAssessmentJournalHeads, type HistoricalAssessmentScope, historicalAssessmentFreshness, historicalAssessmentRecordingConditions, historicalPointsBaselineCondition, readHistoricalAssessmentCatalog, readHistoricalAssessmentJournalHeads } from "../src/corrections/reviewed/audit/catalog.vibe"
 import { classifyHistoricalAssessmentScope } from "../src/corrections/reviewed/audit/reconcile.vibe"
 import { type AuditPhase, auditedScope, capturedCut, historicalReplayRequiresCollection, sealedCut } from "../src/corrections/reviewed/audit/run.vibe"
 import { historicalClosedContextBindings, historicalEmptyLegacyClosureBindings, historicalEvidence } from "../src/corrections/reviewed/replay/bindings.vibe"
-import { phased } from "../src/corrections/reviewed/replay/services.vibe"
-import { type OwnerAuthorityStep, verifyOwnerAuthority } from "../src/corrections/reviewed/verify.vibe"
+import { phased, reviewedOwnerApp } from "../src/corrections/reviewed/replay/services.vibe"
+import { type HistoricalReplayReceipt } from "../src/corrections/reviewed/replay/receipt.vibe"
+import { verifyHistoricalReplayQualification } from "../src/corrections/reviewed/replay/qualification.vibe"
+import { verifyHistoricalValueReplay } from "../src/corrections/reviewed/replay/value.vibe"
+import { repositoriesOf } from "../src/journal/build.vibe"
+import { type OwnerAuthorityFailure, type OwnerAuthorityStep, historicalStatements, verifyOwnerAuthority } from "../src/corrections/reviewed/verify.vibe"
 import { reviewed } from "../src/programs/reviewed.vibe"
 import { jsonReply } from "./support/catchup3-e2/replies.ts"
 
@@ -58,17 +61,20 @@ effect function same(actual: unknown, expected: unknown) {
   try Effect.try(() => assert.deepStrictEqual(actual, expected))
 }
 
-effect function seeded() {
+effect function seeded(digest = baselineDigest) {
   const db = try D1
   try db.run(sql`INSERT INTO project_revisions (project_id, revision, manifest, manifest_sha256, reason, created_at) VALUES ('fixture', ${scope.revision}, ${manifest}, ${scope.manifestSha256}, 'fixture', ${recordedAt})`)
   try db.run(sql`INSERT INTO projects (id, status, revision, manifest, manifest_sha256, created_at, updated_at) VALUES ('fixture', 'active', ${scope.revision}, ${manifest}, ${scope.manifestSha256}, ${recordedAt}, ${recordedAt})`)
-  try db.run(sql`INSERT INTO points_batches (digest, generated_at, coverage, revision_count) VALUES (${baselineDigest}, ${recordedAt}, '[]', 0)`)
+  try db.run(sql`INSERT INTO points_batches (digest, generated_at, coverage, revision_count) VALUES (${digest}, ${recordedAt}, '[]', 0)`)
 }
 
 interface LegacyOptions {
   readonly project?: string
   readonly repository?: string
   readonly producerRevision?: string
+  readonly headSha?: string
+  readonly occurredAt?: string
+  readonly assessedAt?: string
   readonly number?: number
   readonly mergeSha?: string | null
   readonly assessment?: unknown
@@ -83,29 +89,86 @@ function legacyRecord(pull: string, options: LegacyOptions = {}) {
     repositoryDatabaseId: 42,
     pullRequestNodeId: pull,
     pullRequestNumber: options.number ?? 7,
-    headSha,
+    headSha: options.headSha ?? headSha,
     mergeSha: options.mergeSha ?? null,
     policySha,
     sourceDigest,
-    occurredAt,
+    occurredAt: options.occurredAt ?? occurredAt,
     supersedes: null,
     revisionReason: null,
     assessment: options.assessment ?? { status: "assessed", reviews: [] },
     model: { provider: "surplus", requested: "claude-opus-5.5", reported: "claude-opus-5.5" },
     producerRevision: options.producerRevision ?? "f".repeat(40),
-    assessedAt: "2026-10-06T00:00:00.000Z",
+    assessedAt: options.assessedAt ?? "2026-10-06T00:00:00.000Z",
     rubricVersion: "slop-value-2026-10-01",
   })
 }
 
-effect function legacy(pull: string, options: { readonly project?: string; readonly repository?: string } = {}) {
+effect function legacy(pull: string, options: LegacyOptions = {}) {
   const raw = legacyRecord(pull, options)
-  try (try D1).run(sql`INSERT INTO slopbot_value_journal (record_digest, assessment_key, repository_node_id, pull_request_node_id, head_sha, source_digest, supersedes, record_json, recorded_at) VALUES (${sha256Of(raw)}, ${sha256Of(`legacy ${raw}`)}, ${options.repository ?? "R_audit"}, ${pull}, ${headSha}, ${sourceDigest}, NULL, ${raw}, ${recordedAt})`)
+  try (try D1).run(sql`INSERT INTO slopbot_value_journal (record_digest, assessment_key, repository_node_id, pull_request_node_id, head_sha, source_digest, supersedes, record_json, recorded_at) VALUES (${sha256Of(raw)}, ${sha256Of(`legacy ${raw}`)}, ${options.repository ?? "R_audit"}, ${pull}, ${options.headSha ?? headSha}, ${sourceDigest}, NULL, ${raw}, ${recordedAt})`)
 }
 
 effect function joint(pull: string) {
   const raw = JSON.stringify({ schemaVersion: "slop-work-unit-record:v1", projectId: "fixture", sourceDigest, sources: [{ repositoryNodeId: "R_audit", pullRequestNodeId: pull }], claims: [], supersedes: [], legacyPredecessors: [], revisionReason: null })
   try (try D1).run(sql`INSERT INTO slopbot_work_unit_journal (record_digest, assessment_key, project_id, source_digest, record_json, recorded_at) VALUES (${sha256Of(raw)}, ${sha256Of(`joint ${raw}`)}, 'fixture', ${sourceDigest}, ${raw}, ${recordedAt})`)
+}
+
+const later = "2026-11-10T00:00:00.000Z"
+const laterClaim = { repositoryNodeId: audit.repositoryNodeId, commitSha: "8".repeat(40), path: "feature.ts" }
+const laterId = sha256Of(JSON.stringify([laterClaim.repositoryNodeId, laterClaim.commitSha, laterClaim.path]))
+const laterMember = { repository: audit.repository, repositoryNodeId: audit.repositoryNodeId, repositoryDatabaseId: 42,
+  pullRequestNodeId: "PR_later", pullRequestNumber: 12, headSha: "9".repeat(40), mergeSha: "4".repeat(40), policySha, sourceDigest, occurredAt: later }
+
+effect function laterJoint(changes: Readonly<Record<string, unknown>> = {}) {
+  const claimIds = [laterId]
+  const raw = JSON.stringify({
+    schemaVersion: "slop-work-unit-record:v1", projectId: scope.projectId, sourceDigest,
+    sources: [laterMember], claims: [{ id: laterId, ...laterClaim, carrierPullRequestIds: ["PR_later"], creditPullRequestId: "PR_later", implementationActorNodeIds: ["U_author"] }],
+    units: [{ workUnitId: `wu_${sha256Of(JSON.stringify(["implementation", claimIds]))}`, claimIds,
+      assessment: { status: "assessed", tier: "micro", reviews: [], relatedPullRequests: ["https://github.com/fixture/repo/pull/12"] } }],
+    supersedes: [], legacyPredecessors: [], revisionReason: null,
+    model: { provider: "surplus", requested: "claude-opus-5.5", reported: "claude-opus-5.5" },
+    producerRevision: "f".repeat(40), assessedAt: recordedAt, rubricVersion: "slop-value-2026-10-01", ...changes,
+  })
+  const digest = sha256Of(raw)
+  try (try D1).run(sql`INSERT INTO slopbot_work_unit_journal (record_digest, assessment_key, project_id, source_digest, record_json, recorded_at) VALUES (${digest}, ${sha256Of(`joint ${raw}`)}, 'fixture', ${sourceDigest}, ${raw}, ${recordedAt})`)
+  return digest
+}
+
+effect function frozenReview() {
+  const baseline = emptyBaseline()
+  const digest = try batchDigest(baseline)
+  try seeded(digest)
+  try legacy(closedPull, { number: 10, assessment: { status: "assessed", tier: null, reviews: [] } })
+  const frozen = try readHistoricalAssessmentCatalog({ ...scope, expectedPointsDigest: digest })
+  const { receipt } = try classifyHistoricalAssessmentScope(frozen, audit, project.id, historicalEvidence({ baseline, integrationBranch: "develop" }, project.id))
+  const { heads } = frozen
+  const registry = { registered: [], targets: [], projects: [] }
+  const pin = { projectId: project.id, repository: audit.repository, repositoryNodeId: audit.repositoryNodeId, manifestSha256: scope.manifestSha256 }
+  const context = { registry, repositories: repositoriesOf(registry, {}), protection: [], pin, project, now: Date.parse(recordedAt) }
+  const value = { projectId: project.id, sourceAudit: audit, revision: scope.revision, manifestSha256: scope.manifestSha256,
+    baselineDigest: digest, baselineRevisionCount: 0, valueSnapshot: null, valueKeys: [] }
+  const qualificationSha256 = try verifyHistoricalValueReplay(value, baseline, receipt, null, new Map(), context)
+  const packet = {
+    ...value, schemaVersion: "1", producerGithubId: "1", reviewerGithubId: "2", reviewedAt: recordedAt,
+    candidateDigest: sourceDigest, recipientCorrections: [],
+    corrections: { schemaVersion: "1", rule: "historical-implementation-allocation-v1", generatedAt: recordedAt,
+      baseline: { revisionCount: 0, revisionIdsDigest: sha256Of("[]") }, candidates: [] },
+    replayQualification: { runId: 1, attempt: 1, artifactId: 1, qualificationSha256 },
+  } satisfies HistoricalPacket
+  const donor = {
+    schemaVersion: "1", projectId: project.id, mode: "assessment-replay", status: "no-scoped-active-assessments",
+    sourceCommit: policySha, sourceDigest: receipt.scope.sourceAuditSha256, sourceCount: audit.sources.length,
+    sourceRepositoryNodeId: audit.repositoryNodeId, sourceFrom: audit.from, sourceThrough: audit.through,
+    expectedPointsDigest: digest, baselineRevisionCount: 0, registryRevision: scope.revision, registryManifestSha256: scope.manifestSha256,
+    enforcementGeneration: heads.enforcementGeneration, jointThrough: heads.jointThrough, legacyThrough: heads.legacyThrough,
+    jointRecords: heads.jointScopedCount, legacyRecords: heads.legacyRepoCount, receiptDigest: receipt.receiptSha256,
+    replay: { snapshotSha256: null, valueCoverageCount: 0, closedUnmergedCoverageCount: 0, valueEventCount: 0, qualificationSha256 },
+  } satisfies HistoricalReplayReceipt
+  const qualify = (source: HistoricalReplayReceipt = donor, reviewed: HistoricalPacket = packet) =>
+    verifyHistoricalReplayQualification(reviewed, baseline, source, policySha, heads.enforcementGeneration, context, "develop")
+  return { packet, donor, qualify, receipt }
 }
 
 function withJointAssessment(catalog: HistoricalAssessmentCatalog, assessedAt: string): HistoricalAssessmentCatalog {
@@ -183,8 +246,8 @@ function restPull(mergeCommitSha: string | null) {
   }
 }
 
-function answered(request: HttpClientRequest.HttpClientRequest, status: number, body: unknown) {
-  return HttpClientResponse.fromWeb(request, jsonReply(body, { status, headers: { "content-type": "application/json" } }))
+function answered(request: HttpClientRequest.HttpClientRequest, status: number, body: unknown, headers: Readonly<Record<string, string>> = {}) {
+  return HttpClientResponse.fromWeb(request, jsonReply(body, { status, headers: { "content-type": "application/json", ...headers } }))
 }
 
 function auditApi(censusStatus: number) {
@@ -268,28 +331,52 @@ layer(Layer.mergeAll(Started, webCrypto, NodeServices.layer), { excludeTestServi
       authority: { repositoryId: "42", repositoryNodeId: "R_audit" },
       steward: { github: { type: owner.type, actorId: String(owner.id), nodeId: owner.node_id, login: owner.login } },
     }
-    const testAuthority = (key: string, failing: string, status: number) => effect {
-      const steps: Array<{ readonly step: OwnerAuthorityStep; readonly status?: number }> = []
-      const record = (step: OwnerAuthorityStep, status?: number) => {
-        steps.push(status === undefined ? { step } : { step, status })
+    const repositoryPath = "/repos/fixture/repo"
+    const permissionPath = `${repositoryPath}/collaborators/reviewer/permission`
+    const mintPath = "/app/installations/5/access_tokens"
+    const testAuthority = (key: string, failing: string, status: number, headers: Readonly<Record<string, string>> = {}, message = "private provider details",
+      retry?: { readonly refusals: number; readonly mainMatches: boolean }) => effect {
+      const steps: Array<{ readonly step: OwnerAuthorityStep; readonly status?: number; readonly failure?: OwnerAuthorityFailure }> = []
+      const calls: string[] = []
+      const scopeBodies: unknown[] = []
+      let lastRetryAt: string | undefined
+      let refusedReads = 0
+      const record = (step: OwnerAuthorityStep, status?: number, failure?: OwnerAuthorityFailure, retryAt?: string) => {
+        steps.push({ step, ...(status === undefined ? {} : { status }), ...(failure === undefined ? {} : { failure }) })
+        lastRetryAt = retryAt
       }
       const network = HttpClient.make((request) => {
         const path = new URL(request.url).pathname
-        if (path === failing && status >= 400) return succeed(answered(request, status, { message: "private provider details" }))
+        const authorization = request.headers.authorization ?? ""
+        const jwt = /^Bearer ey[A-Za-z0-9_-]+\.ey[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/u.test(authorization)
+        const credential = authorization === "Bearer fixture" ? "workflow" : authorization === "Bearer private-fixture-token" ? "installation" : jwt ? "app" : "unexpected"
+        calls.push(`${request.method} ${path} (${credential})`)
+        if (path === mintPath) {
+          scopeBodies.push(request.body._tag === "Uint8Array" ? parsedJson(lossyText(request.body.body))?.value : undefined)
+        }
+        if (path === failing && status >= 400 && (retry === undefined || refusedReads++ < retry.refusals)) return succeed(answered(request, status, { message }, headers))
+        const mismatch = path === failing && status === 200
         switch (path) {
           case "/user/9": return succeed(answered(request, 200, { id: 9, node_id: "reviewer-node", login: "reviewer" }))
           case "/repos/fixture/repo/installation": return succeed(answered(request, 200, { id: 5 }))
-          case "/app/installations/5/access_tokens": return succeed(answered(request, 201, { token: "private-fixture-token", expires_at: "2099-01-01T00:00:00Z" }))
-          case "/repos/fixture/repo": return succeed(answered(request, 200, { id: 42, node_id: "R_audit", private: false, full_name: "fixture/repo", owner }))
-          case "/repos/fixture/repo/collaborators/reviewer/permission":
-            return succeed(answered(request, 200, { permission: path === failing ? "write" : "admin", user: { id: 9 } }))
+          case mintPath: return succeed(answered(request, 201, { token: "private-fixture-token", expires_at: "2099-01-01T00:00:00Z" }))
+          case repositoryPath: return succeed(answered(request, 200, { id: 42, node_id: mismatch ? "unexpected_repository" : "R_audit", private: false, full_name: "fixture/repo", owner }))
+          case permissionPath:
+            return succeed(answered(request, 200, { permission: mismatch ? "write" : "admin", user: { id: 9 } }))
           default: return succeed(answered(request, 404, {}))
         }
       })
       provide Layer.provideMerge(Layer.mergeAll(github({ token: Redacted.make("fixture"), userAgent: "fixture" }),
-        githubApp({ appId: "42", privateKey: Redacted.make(key) })), Layer.succeed(HttpClient.HttpClient, network)) {
-        const outcome = try exit(verifyOwnerAuthority({ reviewerGithubId: "9" }, policy, record))
-        return { allowed: Exit.isSuccess(outcome), last: steps.at(-1) }
+        reviewedOwnerApp("42", Redacted.make(key))), Layer.succeed(HttpClient.HttpClient, network)) {
+        const retryControl = retry === undefined ? undefined : {
+          wait: (millis: number) => Effect.sync(() => { calls.push(`wait ${millis}`) }),
+          verifyMain: () => effect {
+            calls.push("check current main")
+            try require(retry.mainMatches, "Historical publication source changed")
+          },
+        }
+        const outcome = try exit(verifyOwnerAuthority({ reviewerGithubId: "9" }, policy, record, retryControl))
+        return { classification: { allowed: Exit.isSuccess(outcome), last: steps.at(-1) }, calls, scopeBodies, lastRetryAt }
       }
     }
     const allowed = try testAuthority(pem, "", 0)
@@ -297,17 +384,68 @@ layer(Layer.mergeAll(Started, webCrypto, NodeServices.layer), { excludeTestServi
     const authentication = try testAuthority("private invalid key", "", 0)
     const installation = try testAuthority(pem, "/repos/fixture/repo/installation", 404)
     const mint = try testAuthority(pem, "/app/installations/5/access_tokens", 422)
-    const repository = try testAuthority(pem, "/repos/fixture/repo", 500)
-    const access = try testAuthority(pem, "/repos/fixture/repo/collaborators/reviewer/permission", 200)
-    try same({ allowed, reviewer, authentication, installation, mint, repository, access }, {
+    const repository = try testAuthority(pem, repositoryPath, 500)
+    const refused = try testAuthority(pem, repositoryPath, 403)
+    const primary = try testAuthority(pem, repositoryPath, 403, { "x-ratelimit-remaining": "0" })
+    const secondary = try testAuthority(pem, repositoryPath, 403, {}, "You have exceeded a secondary rate limit.")
+    const wrongRepository = try testAuthority(pem, repositoryPath, 200)
+    const access = try testAuthority(pem, permissionPath, 200)
+    const permissionRefused = try testAuthority(pem, permissionPath, 403)
+    try same({
+      allowed: allowed.classification, reviewer: reviewer.classification, authentication: authentication.classification,
+      installation: installation.classification, mint: mint.classification, repository: repository.classification,
+      refused: refused.classification, primary: primary.classification, secondary: secondary.classification,
+      wrongRepository: wrongRepository.classification, access: access.classification, permissionRefused: permissionRefused.classification,
+    }, {
       allowed: { allowed: true, last: { step: "reviewer permission identity" } },
-      reviewer: { allowed: false, last: { step: "reviewer lookup", status: 403 } },
+      reviewer: { allowed: false, last: { step: "reviewer lookup", status: 403, failure: "access refused" } },
       authentication: { allowed: false, last: { step: "App authentication" } },
-      installation: { allowed: false, last: { step: "App installation lookup", status: 404 } },
-      mint: { allowed: false, last: { step: "App token mint", status: 422 } },
-      repository: { allowed: false, last: { step: "repository identity", status: 500 } },
+      installation: { allowed: false, last: { step: "App installation lookup", status: 404, failure: "not found" } },
+      mint: { allowed: false, last: { step: "App token mint", status: 422, failure: "access refused" } },
+      repository: { allowed: false, last: { step: "repository identity", status: 500, failure: "unavailable" } },
+      refused: { allowed: false, last: { step: "repository identity", status: 403, failure: "access refused" } },
+      primary: { allowed: false, last: { step: "repository identity", status: 403, failure: "rate limited" } },
+      secondary: { allowed: false, last: { step: "repository identity", status: 403, failure: "rate limited" } },
+      wrongRepository: { allowed: false, last: { step: "repository identity" } },
       access: { allowed: false, last: { step: "reviewer permission identity" } },
+      permissionRefused: { allowed: false, last: { step: "reviewer permission identity", status: 403, failure: "access refused" } },
     })
+    const identityReads = [
+      "GET /user/9 (workflow)",
+      "GET /repos/fixture/repo/installation (app)",
+      "POST /app/installations/5/access_tokens (app)",
+      "GET /repos/fixture/repo (installation)",
+    ]
+    try same(allowed.calls, [...identityReads, `GET ${permissionPath} (installation)`])
+    try same(allowed.scopeBodies, [{ repositories: ["repo"], permissions: { metadata: "read" } }])
+    for (const closed of [repository, refused, primary, secondary, wrongRepository]) try same(closed.calls, identityReads)
+
+    const retryOnce = { refusals: 1, mainMatches: true }
+    const afterThreeSeconds = { "retry-after": "3" }
+    const delayedRepository = try testAuthority(pem, repositoryPath, 403, afterThreeSeconds, "private provider details", retryOnce)
+    const delayedPermission = try testAuthority(pem, permissionPath, 403, afterThreeSeconds, "private provider details", retryOnce)
+    const exhausted = try testAuthority(pem, repositoryPath, 403, afterThreeSeconds, "private provider details", { ...retryOnce, refusals: 2 })
+    const moved = try testAuthority(pem, repositoryPath, 403, afterThreeSeconds, "private provider details", { ...retryOnce, mainMatches: false })
+    const ordinary = try testAuthority(pem, repositoryPath, 403, {}, "private provider details", retryOnce)
+    const mintLimit = try testAuthority(pem, mintPath, 403, afterThreeSeconds, "private provider details", retryOnce)
+    const reset = Math.floor((try Clock.currentTimeMillis) / 1_000) + 120
+    const tooLong = try testAuthority(pem, repositoryPath, 403, { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(reset), "retry-after": "3" }, "private provider details", retryOnce)
+    const noReset = try testAuthority(pem, repositoryPath, 403, { "x-ratelimit-remaining": "0", "retry-after": "3" }, "private provider details", retryOnce)
+    const fallback = try testAuthority(pem, repositoryPath, 403, {}, "You have exceeded a secondary rate limit.", retryOnce)
+    const repositoryRead = `GET ${repositoryPath} (installation)`
+    const permissionRead = `GET ${permissionPath} (installation)`
+    const retryReads = ["wait 3000", "check current main"]
+    try same(delayedRepository.calls, [...identityReads, ...retryReads, repositoryRead, permissionRead])
+    try same(delayedPermission.calls, [...identityReads, permissionRead, ...retryReads, permissionRead])
+    try same(exhausted.calls, [...identityReads, ...retryReads, repositoryRead])
+    try same(moved.calls, [...identityReads, ...retryReads])
+    try same(fallback.calls, [...identityReads, "wait 60000", "check current main", repositoryRead, permissionRead])
+    try same(mintLimit.calls, identityReads.slice(0, 3))
+    for (const closed of [ordinary, tooLong, noReset]) try same(closed.calls, identityReads)
+    try same([delayedRepository, delayedPermission, exhausted, moved, ordinary, mintLimit, tooLong, noReset, fallback].map((result) => result.classification.allowed),
+      [true, true, false, false, false, false, false, false, true])
+    try same(tooLong.lastRetryAt, new Date((reset + 1) * 1_000).toISOString())
+    try same(noReset.lastRetryAt, undefined)
   })
 
   it.effect('An assessment audit concludes only at a complete, current journal cut (spec/points/assessmentAudit.md, "Story: Audit the assessments of a historical scope before owner review"; spec/points/assessmentAudit.md, "A read-only assessment audit reports a conclusion only at a complete, current journal cut"; spec/points/reviewedHistory.md, "A reviewed packet applies only to the baseline it was reviewed on and only as reviewed")', () => effect {
@@ -351,6 +489,73 @@ layer(Layer.mergeAll(Started, webCrypto, NodeServices.layer), { excludeTestServi
       try joint("PR_new")
       try same([try historicalAssessmentFreshness(scope, active.heads), try recordable(heads)], [false, false])
       try same(try conclusion(active, try historicalAssessmentFreshness(scope, active.heads)), { receipt: "requires-value-replay", blockers: [], sealed: "ReviewedRefused" })
+    }
+  })
+
+  it.effect('Only a complete later cut with disjoint assessments can retain a qualified empty replay (spec/points/reviewedHistory.md, "A reviewed packet applies only to the baseline it was reviewed on and only as reviewed"; spec/points/assessmentAudit.md, "A read-only assessment audit reports a conclusion only at a complete, current journal cut")', () => effect {
+    const links: Readonly<Record<string, string>> = {
+      pull: "https://github.com/FiXtUrE/rEpO/pull/7#pullrequestreview-12",
+      issue: "https://github.com/fixture/repo/issues/7",
+      redirect: "https://github.com/fixture/repo/pull/11?redirect_url=%2Ffixture%2Frepo%2Fpull%2F7",
+      slug: "https://github.com/fixture/repo.git/pull/7",
+      escaped: "https://github.com/fixture/repo/%70ull/7",
+      commit: `https://github.com/fixture/repo/commit/${headSha}`,
+    }
+    for (const scenario of ["unchanged", "race", "scoped", "stale", "conflicting", "superseded", "linked", "malformed", "closed", "date", "foreign-review", ...Object.keys(links)]) {
+      provide Layer.fresh(Started) {
+        const world = try World
+        provide d1(world.db), closedContextApi([], graph, restPull(null)) {
+          const { packet, donor, qualify, receipt } = try frozenReview()
+          try same(receipt.emptyLegacyClosures?.length, 1)
+          try same((try qualify()).heads, receipt.heads)
+          const link = links[scenario] ?? "https://github.com/fixture/repo/blob/2222222222222222222222222222222222222222/src%2Ffile.ts"
+          try legacy("PR_later_legacy", { number: 11, mergeSha: "1".repeat(40), headSha: "2".repeat(40), occurredAt: later, assessedAt: recordedAt,
+            assessment: { status: "assessed", tier: "micro", evidenceUrls: [link], reviews: [
+              { sourceId: "PRR_later", duplicateOf: null },
+              { sourceId: "PRR_second", duplicateOf: scenario === "foreign-review" ? "PRR_other" : "PRR_later" },
+            ] } })
+          if (scenario === "scoped") try legacy("PR_known")
+          if (scenario === "stale") try legacy("PR_known", { headSha: "5".repeat(40), mergeSha: policySha })
+          if (scenario === "conflicting") try legacy("PR_relabelled", { occurredAt: later, assessedAt: recordedAt, mergeSha: policySha })
+          if (scenario === "superseded") {
+            const original = try laterJoint({ sources: [{ ...laterMember, occurredAt }] })
+            try laterJoint({ supersedes: [original], revisionReason: "New date for the same source" })
+          } else if (scenario === "linked") {
+            try laterJoint({ claims: [{ ...laterClaim, id: laterId, carrierPullRequestIds: ["PR_later", "PR_known"], creditPullRequestId: "PR_known", implementationActorNodeIds: ["U_author"] }] })
+          } else if (scenario === "date") {
+            try laterJoint({ sources: [{ ...laterMember, occurredAt: "bad-date" }] })
+          } else if (scenario === "malformed") {
+            try laterJoint({ producerRevision: "broken" })
+          } else if (scenario === "closed") {
+            try laterJoint({ sources: [{ ...laterMember, pullRequestNumber: 10 }] })
+          } else try laterJoint()
+          if (scenario !== "unchanged" && scenario !== "race") {
+            const refused = try Effect.flip(qualify())
+            try same(refused._tag, "ReviewedRefused")
+            continue
+          }
+          const forged = try Effect.flip(qualify({ ...donor, receiptDigest: sourceDigest }))
+          try same(forged.message, "Trusted replay differs from the protected assessment catalog")
+          const overlap = try Effect.flip(qualify(donor, { ...packet, recipientCorrections: [{
+            sourceId: "PR_known", workUnitId: "wu_fixture", recipients: [], evidenceSha256: sourceDigest, evidence: "fixture",
+            expectedAfter: [], claimIds: [laterId], expectedPredecessors: [],
+          }] }))
+          try same(overlap.message, "Historical assessment scope changed")
+          const current = try qualify()
+          try same([current.heads.jointThrough, current.heads.legacyThrough, current.receipt.receiptSha256, current.closedReviews.size], [1, 2, donor.receiptDigest, 0])
+          const candidate = try reviewAwarded("https://github.com/fixture/repo/pull/7#pullrequestreview-123")
+          const prepared = try historicalStatements(packet, candidate, donor.enforcementGeneration, () => "42", current.heads)
+          const db = try D1
+          const index = prepared.statements.length - 3
+          for (const statement of prepared.statements.slice(0, index)) try db.run(statement)
+          if (scenario === "race") try legacy("PR_after_cut", { number: 13, occurredAt: later, assessedAt: recordedAt, mergeSha: policySha })
+          const activate = prepared.statements[index]
+          if (activate === undefined) return try Effect.die("Missing historical activation")
+          const imported = Effect.as(db.run(activate), true) catch () => false
+          const stored = try db.all(sql`SELECT digest FROM points_batches WHERE digest=${prepared.digest}`)
+          try same([imported, stored.length], scenario === "race" ? [false, 0] : [true, 1])
+        }
+      }
     }
   })
 

@@ -290,8 +290,9 @@ layer(Layer.merge(Backend, webCrypto), { excludeTestServices: true, timeout: "60
     const id = tool.id
     const base = manifest(tool)
     try area.sql("INSERT INTO points_members (actor_id, github_id, login, joined_at, public, welcome, closed_at) VALUES (?, ?, ?, ?, 0, 5, ?)", `actor-${closedId}`, String(closedId), `member-${closedId}`, "2026-11-01T00:00:00.000Z", "2026-11-15T00:00:00.000Z")
-    const closedReferrer = try area.request("/api/v1/projects", { json: { manifest: { ...base, slopbot: { automaticClosure: false } }, referrer: `member-${closedId}` }, as: steward })
-    const created = try area.request("/api/v1/projects", { json: { manifest: { ...base, slopbot: { automaticClosure: false } }, referrer: `member-${strangerId}` }, as: steward })
+    const closedReferrer = try area.request("/api/v1/projects", { json: { manifest: { ...base, slopbot: { automaticClosure: false } }, referrer: `member-${closedId}`, source: "x-sec" }, as: steward })
+    const created = try area.request("/api/v1/projects", { json: { manifest: { ...base, slopbot: { automaticClosure: false } }, referrer: `member-${strangerId}`, source: "x-sec" }, as: steward })
+    const arrivals = try area.sql("SELECT project_id, source FROM project_arrivals ORDER BY project_id")
     const first = try area.sql("SELECT revision, status, json_extract(manifest, '$.slopbot') AS slopbot, referrer_github_id FROM projects WHERE id = ?", id)
     const strangerCreate = try area.request("/api/v1/projects", { json: { manifest: manifest(try listed("setup-other", "extra", appendedId)) }, as: stranger })
     const branchless = manifest(try listed("setup-branch", "extra", appendedId))
@@ -335,6 +336,7 @@ layer(Layer.merge(Backend, webCrypto), { excludeTestServices: true, timeout: "60
       closedReferrer: refused(closedReferrer),
       created: [created.status, project(created), setupOf(created)],
       first,
+      arrivals,
       strangerCreate: outcome(strangerCreate),
       unbranched: refused(unbranched),
       invalid: refused(invalid),
@@ -365,6 +367,7 @@ layer(Layer.merge(Backend, webCrypto), { excludeTestServices: true, timeout: "60
       closedReferrer: [422, "invalid_referrer", `@member-${closedId} has closed their slop.cash account, so they cannot be recorded as the referrer. Clear the referral.`],
       created: [201, [1, "paused", "community"], ["retry", "retry_scan", "The scan service is unavailable. Check again later.", null, "paused"]],
       first: [{ revision: 1, status: "paused", slopbot: null, referrer_github_id: String(strangerId) }],
+      arrivals: [{ project_id: id, source: "x-sec" }],
       strangerCreate: [403, "authority_required"],
       unbranched: [422, "invalid_repository", `member-${stewardId}/extra has no branch named release.`],
       invalid: [422, "invalid_manifest", "project.links.repository is not an allowed HTTPS URL"],
@@ -399,7 +402,7 @@ layer(Layer.merge(Backend, webCrypto), { excludeTestServices: true, timeout: "60
     const steward = try member(stewardId)
     const pending = try listed("pending-new", "other", otherId)
     const application = "app_creation0001"
-    const text = JSON.stringify(manifest(pending))
+    const text = JSON.stringify(manifest(pending, { contribution: { ...contribution, approvedScope: "🔧".repeat(6), maintainerNotes: "📝".repeat(2000) } }))
     try seedApplication(application, pending.id, `member-${stewardId}/other`, text, null)
     const published = try area.request(`/api/v1/project-applications/${application}/publish`, { json: {}, as: steward })
     const publication = try area.sql("SELECT p.revision, p.status, p.source_application_id, a.status AS application FROM projects p JOIN project_applications a ON a.id = p.source_application_id WHERE p.id = ?", pending.id)
@@ -472,11 +475,15 @@ layer(Layer.merge(Backend, webCrypto), { excludeTestServices: true, timeout: "60
       revision += 1
     }
     const kept = (try stored(project.id)).manifest.links
-    try same({ refusals, storedAfterRefusals, accepted, kept }, {
+    const malformedRevision = try revise(steward, project.id, { manifest: withWebsite("https://example..org/docs"), expectedRevision: revision })
+    const keptAfterMalformedRevision = (try stored(project.id)).manifest.links
+    try same({ refusals, storedAfterRefusals, accepted, kept, malformedRevisionStatus: malformedRevision.status, keptAfterMalformedRevision }, {
       refusals: malformed.map((website) => [website, 422, "invalid_manifest", "project.links.website is not an allowed HTTPS URL"]),
       storedAfterRefusals: [],
       accepted: [["https://example.org", 201], ["https://example.org/", 200], ["https://EXAMPLE.org/path?q=1", 200], ["HTTPS://example.org", 200]],
       kept: { ...base.links, website: "HTTPS://example.org" },
+      malformedRevisionStatus: 422,
+      keptAfterMalformedRevision: { ...base.links, website: "HTTPS://example.org" },
     })
   })
 
