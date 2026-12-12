@@ -104,6 +104,28 @@ describe("templateIndex path validation", () => {
     expect(decodeTemplateIndex(buildRawIndex(sortedPaths))).toEqual({ kind: "unboundedTree", role: "contributor" });
   });
 
+  it.each([
+    "references/CON.md",
+    "references/con",
+    "references/nul.txt",
+    "references/COM1.md",
+    "references/lpt9.md",
+    "references/CON/guide.md",
+    "references/guide.",
+    "references/guide ",
+    "references/dir./guide.md",
+    "references/10:00.md",
+    "references/a<b.md",
+  ])("rejects a template path Windows cannot materialize as named: %j", (badPath) => {
+    const files = [
+      { path: "SKILL.md", bytes: bytes("skill") },
+      { path: badPath, bytes: bytes("bad") },
+    ];
+    expect(templateGroup("contributor", files)).toEqual({ kind: "unboundedTree" });
+    const sortedPaths = ["SKILL.md", badPath].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    expect(decodeTemplateIndex(buildRawIndex(sortedPaths))).toEqual({ kind: "unboundedTree", role: "contributor" });
+  });
+
   it("continues to accept valid sorted relative template paths", () => {
     const valid = ["SKILL.md", "references/security-report.md"];
     const decoded = decodeTemplateIndex(buildRawIndex(valid));
