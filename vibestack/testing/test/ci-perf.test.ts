@@ -9,7 +9,7 @@ import { assignProofShard, syncSpecCacheRemote } from "../../commands.ts";
 import { isFreshDist, resolveViteServeCommand } from "../../explore.ts";
 import { stampsMatchRestored } from "../../installed.ts";
 import type { Spec } from "../../parse.ts";
-import { resolvePrefix } from "../../remote-cache.ts";
+import { fetch as remoteCacheFetch, resolvePrefix } from "../../remote-cache.ts";
 import { parseStamps, runtimeToolchainFrom, sameParsed } from "../../toolchain.ts";
 import {
   hasCompleteTestReceipt,
@@ -299,6 +299,30 @@ describe("U7: configurable remote-cache prefix and vite preview explore command"
     expect(resolvePrefix("   ")).toBe("lalalune/vibestack/");
     expect(resolvePrefix("elizaOS/eliza")).toBe("elizaOS/eliza/");
     expect(resolvePrefix("/org/repo/")).toBe("org/repo/");
+  });
+
+  it("reads the Bearer scheme case-insensitively in the remote cache", async () => {
+    const readToken = "r".repeat(40);
+    const env = {
+      CACHE_BUCKET: {
+        get: async () => null,
+        head: async () => null,
+        put: async () => null,
+      },
+      CACHE_READ_TOKEN: readToken,
+      CACHE_WRITE_TOKEN: "w".repeat(40),
+    };
+    const status = async (authorization: string) =>
+      (await remoteCacheFetch(new Request("https://cache.test/artifacts/status", { headers: { authorization } }), env)).status;
+    expect(await status(`Bearer ${readToken}`)).toBe(200);
+    expect(await status(`bearer ${readToken}`)).toBe(200);
+    expect(await status(`BEARER ${readToken}`)).toBe(200);
+    expect(await status(`BeArEr  ${readToken}`)).toBe(200);
+    expect(await status(`Bearer\t${readToken}`)).toBe(200);
+    expect(await status(`Basic ${readToken}`)).toBe(401);
+    expect(await status("Bearer")).toBe(401);
+    expect(await status(`Bearer ${readToken} extra`)).toBe(401);
+    expect(await status(`bearer ${"x".repeat(40)}`)).toBe(401);
   });
 
   it("uses vite preview when dist/index.html is fresh and falls back to vite when stale or absent", () => {
