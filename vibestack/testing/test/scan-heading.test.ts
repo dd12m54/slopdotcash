@@ -58,4 +58,18 @@ describe("spec headings", () => {
       ["Story: Place an order", ["An order is placed once"]],
     ]);
   });
+
+  it("reads the headings and fences of a CRLF spec, whose lines keep their \\r", () => {
+    const text = ["# Orders", "", "## Story: Place an order ##", "", "### An order is placed once", "", "```quint", "pure val placed = true", "```", ""].join("\r\n");
+    expect(scanSpec(text).map((line) => line.kind)).toEqual([
+      "prose", "prose", "story", "prose", "rule", "prose", "open quint", "quint", "close", "prose",
+    ]);
+    expect(headingOf("## Story\r")).toEqual({ level: 2, title: "Story" });
+    expect(headingOf("###\r")).toEqual({ level: 3, title: "" });
+    const outline = outlineOf("spec/orders.md", text);
+    expect(outline.title).toBe("Orders");
+    expect(outline.stories.map((story) => [story.title, story.rules.map((rule) => rule.title)])).toEqual([
+      ["Story: Place an order", ["An order is placed once"]],
+    ]);
+  });
 });
