@@ -161,6 +161,92 @@ function evmBlockHash(chain: EvmChainState, number: bigint): string {
   return `0x${createHash("sha256").update(`${chain.chainIdHex}:${number.toString(16)}`).digest("hex")}`;
 }
 
+const evmAddress = /^0x[0-9a-fA-F]{40}$/u;
+const evmHash = /^0x[0-9a-fA-F]{64}$/u;
+
+function evmBlockParam(value: unknown, head: bigint): bigint | undefined {
+  const tag = asString(value);
+  if (tag === undefined) return undefined;
+  if (tag === "earliest") return 0n;
+  if (evmQuantity.test(tag)) return BigInt(tag);
+  return evmHeadTags.includes(tag) ? head : undefined;
+}
+
+interface ParsedLogFilter {
+  readonly addresses: ReadonlySet<string> | undefined;
+  readonly topics: ReadonlyArray<ReadonlySet<string> | undefined>;
+  readonly from: bigint;
+  readonly to: bigint;
+  readonly blockHash: string | undefined;
+}
+
+function parseLogFilter(chain: EvmChainState, raw: unknown): ParsedLogFilter | string {
+  const filter = asRecord(raw);
+  if (filter === undefined) return "invalid log filter: expected an object";
+  let addresses: ReadonlySet<string> | undefined;
+  if (filter.address !== undefined) {
+    const list = Array.isArray(filter.address) ? filter.address : [filter.address];
+    const wanted = new Set<string>();
+    for (const entry of list) {
+      const address = asString(entry);
+      if (address === undefined || !evmAddress.test(address)) return `invalid log filter address: ${String(entry)}`;
+      wanted.add(address.toLowerCase());
+    }
+    addresses = wanted.size > 0 ? wanted : undefined;
+  }
+  const topics: Array<ReadonlySet<string> | undefined> = [];
+  if (filter.topics !== undefined) {
+    if (!Array.isArray(filter.topics) || filter.topics.length > 4) return "invalid log filter topics: expected at most four positions";
+    for (const entry of filter.topics) {
+      if (entry === null) {
+        topics.push(undefined);
+        continue;
+      }
+      const list = Array.isArray(entry) ? entry : [entry];
+      const wanted = new Set<string>();
+      for (const item of list) {
+        const topic = asString(item);
+        if (topic === undefined || !evmHash.test(topic)) return `invalid log filter topic: ${String(item)}`;
+        wanted.add(topic.toLowerCase());
+      }
+      topics.push(wanted.size > 0 ? wanted : undefined);
+    }
+  }
+  let blockHash: string | undefined;
+  if (filter.blockHash !== undefined) {
+    const hash = asString(filter.blockHash);
+    if (hash === undefined || !evmHash.test(hash)) return `invalid log filter blockHash: ${String(filter.blockHash)}`;
+    if (filter.fromBlock !== undefined || filter.toBlock !== undefined) return "invalid log filter: blockHash cannot be combined with fromBlock or toBlock";
+    blockHash = hash.toLowerCase();
+  }
+  const head = BigInt(chain.blockNumberHex);
+  const from = filter.fromBlock === undefined ? head : evmBlockParam(filter.fromBlock, head);
+  if (from === undefined) return `invalid log filter fromBlock: ${String(filter.fromBlock)}`;
+  const to = filter.toBlock === undefined ? head : evmBlockParam(filter.toBlock, head);
+  if (to === undefined) return `invalid log filter toBlock: ${String(filter.toBlock)}`;
+  return { addresses, topics, from, to, blockHash };
+}
+
+function logMatches(log: unknown, filter: ParsedLogFilter): boolean {
+  const record = asRecord(log);
+  if (record === undefined || record.removed === true) return false;
+  if (filter.addresses !== undefined) {
+    const address = asString(record.address)?.toLowerCase();
+    if (address === undefined || !filter.addresses.has(address)) return false;
+  }
+  const logTopics = Array.isArray(record.topics) ? record.topics : [];
+  for (const [index, wanted] of filter.topics.entries()) {
+    if (wanted === undefined) continue;
+    const topic = logTopics[index];
+    if (typeof topic !== "string" || !wanted.has(topic.toLowerCase())) return false;
+  }
+  if (filter.blockHash !== undefined) return asString(record.blockHash)?.toLowerCase() === filter.blockHash;
+  const blockNumber = asString(record.blockNumber);
+  if (blockNumber === undefined || !evmQuantity.test(blockNumber)) return false;
+  const number = BigInt(blockNumber);
+  return number >= filter.from && number <= filter.to;
+}
+
 function dispatchEvmCall(chain: EvmChainState, method: string, params: readonly unknown[]): { readonly result?: unknown; readonly error?: { readonly code: number; readonly message: string } } {
   switch (method) {
     case "eth_chainId":
@@ -203,8 +289,11 @@ function dispatchEvmCall(chain: EvmChainState, method: string, params: readonly 
       const seeded = ownGet(chain.callResults, `${to}:${data}`) ?? ownGet(chain.callResults, `${to}:${data.slice(0, 10)}`);
       return { result: seeded ?? defaultEvmCallResult(data) };
     }
-    case "eth_getLogs":
-      return { result: chain.logs };
+    case "eth_getLogs": {
+      const filter = parseLogFilter(chain, params[0]);
+      if (typeof filter === "string") return { error: { code: -32602, message: filter } };
+      return { result: chain.logs.filter((log) => logMatches(log, filter)) };
+    }
     case "eth_getTransactionReceipt": {
       const txHash = (asString(params[0]) ?? "").toLowerCase();
       return { result: ownGet(chain.receipts, txHash) ?? null };
@@ -359,6 +448,10 @@ function applyEvmSeed(chain: EvmChainState, raw: Record<string, unknown>): void 
       const hex = asString(result);
       if (hex) chain.callResults[key.toLowerCase()] = hex;
     }
+  }
+  if (Array.isArray(raw.logs)) {
+    chain.logs.length = 0;
+    chain.logs.push(...raw.logs);
   }
   const receipts = asRecord(raw.receipts);
   if (receipts) {
