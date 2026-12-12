@@ -32,8 +32,13 @@ export function quantity(value: unknown): bigint | undefined {
 }
 
 /** @throws {never} */
-export function toQuantity(value: bigint): Hex {
-  return `0x${value.toString(16)}`;
+export function toQuantity(value: bigint): Hex | undefined {
+  return value < 0n ? undefined : `0x${value.toString(16)}`;
+}
+
+/** @throws {never} */
+export function countQuantity(value: number): Hex | undefined {
+  return Number.isSafeInteger(value) && value >= 0 ? toQuantity(BigInt(value)) : undefined;
 }
 
 /** @throws {never} */
@@ -112,8 +117,9 @@ export function personalMessageDigest(message: string): Hex {
 
 /** @throws {never} */
 export function recoverDigest(digest: Hex, signature: string): Address | undefined {
-  if (!SIGNATURE.test(signature) || !HASH.test(digest)) return undefined;
-  const bytes = hexToBytes(signature as Hex);
+  const canonical = canonicalSignature(signature);
+  if (canonical === undefined || !HASH.test(digest)) return undefined;
+  const bytes = hexToBytes(canonical);
   const v = bytes[64] ?? 0;
   const recovery = v >= 27 ? v - 27 : v;
   if (recovery !== 0 && recovery !== 1) return undefined;

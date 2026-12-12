@@ -242,7 +242,7 @@ export function implementationLineWeights(sourceAuthor: CommitActor | null, comm
 }
 
 /** @throws {never} */
-export function creditedCommitAuthor(commit: MergedCommit): CommitActor | null {
+export function mergedCommitCreditAuthor(commit: MergedCommit): CommitActor | null {
   //@ ensures isCreditEligibleCommitAuthor(commit.author) ==> \result === commit.author
   if (isCreditEligibleCommitAuthor(commit.author)) return commit.author;
   return commit.retainedAuthor !== null ? commit.retainedAuthor : commit.author;
@@ -251,15 +251,11 @@ export function creditedCommitAuthor(commit: MergedCommit): CommitActor | null {
 /** @throws {never} */
 export function ownsNoImplementation(commits: MergedCommit[]): boolean {
   if (commits.length === 0) return false;
-  let ordinary = false;
   for (const commit of commits) {
     if (commit.parentCount < 0) return false;
-    if (commit.parentCount <= 1) {
-      if (commit.owned) return false;
-      ordinary = true;
-    }
+    if (commit.parentCount <= 1 && commit.owned) return false;
   }
-  return ordinary;
+  return true;
 }
 
 /** @throws {never} */
@@ -268,7 +264,7 @@ export function mergeCreditActors(pullAuthor: CommitActor | null, commits: Merge
   if (ownsNoImplementation(commits)) return [];
   const authors: (CommitActor | null)[] = [];
   for (const commit of commits) {
-    if (commit.parentCount <= 1 && commit.owned) authors.push(creditedCommitAuthor(commit));
+    if (commit.parentCount <= 1 && commit.owned) authors.push(mergedCommitCreditAuthor(commit));
   }
   return implementationCreditActors(author, authors);
 }
@@ -292,7 +288,7 @@ export function mergeCreditLineWeights(pullAuthor: CommitActor | null, commits: 
   for (const commit of commits) {
     if (commit.parentCount <= 1 && commit.owned && !seenOid(oids, commit.oid)) {
       oids.push(commit.oid);
-      owned.push({ author: creditedCommitAuthor(commit), additions: commit.additions, deletions: commit.deletions });
+      owned.push({ author: mergedCommitCreditAuthor(commit), additions: commit.additions, deletions: commit.deletions });
     }
   }
   if (owned.length === 0) return { kind: "incomplete" };
