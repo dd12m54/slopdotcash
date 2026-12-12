@@ -127,6 +127,17 @@ function executableInVenv(baseDir: string, tool: string): string | undefined {
   }
 }
 
+function venvPythonLibNames(baseDir: string): string[] {
+  try {
+    const cfg = fs.readFileSync(path.join(baseDir, ".venv", "pyvenv.cfg"), "utf8").replace(/^\uFEFF/, "");
+    const version = /^\s*version(?:_info)?\s*=\s*(\d+)\.(\d+)/m.exec(cfg);
+    if (version) return [`python${version[1]}.${version[2]}`, `python${version[1]}.${version[2]}t`];
+  } catch {
+    return [];
+  }
+  return [];
+}
+
 function venvSitePackagesDir(baseDir: string): string | undefined {
   if (process.platform === "win32") {
     const winDir = path.join(baseDir, ".venv", "Lib", "site-packages");
@@ -134,6 +145,10 @@ function venvSitePackagesDir(baseDir: string): string | undefined {
   }
   const libDir = path.join(baseDir, ".venv", "lib");
   if (!fs.existsSync(libDir)) return undefined;
+  for (const name of venvPythonLibNames(baseDir)) {
+    const sp = path.join(libDir, name, "site-packages");
+    if (fs.existsSync(sp)) return sp;
+  }
   try {
     for (const item of fs.readdirSync(libDir, { withFileTypes: true })) {
       if (item.isDirectory() && item.name.startsWith("python")) {
