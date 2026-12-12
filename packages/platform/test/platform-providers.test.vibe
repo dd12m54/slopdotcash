@@ -202,4 +202,23 @@ layer(Live, { excludeTestServices: true, timeout: "60 seconds" })((it) => {
       "http://127.0.0.1:19105/surplus/v1/responses",
     ])
   })
+
+  it.effect('A rate limit stated as a Retry-After HTTP-date keeps its delay (spec/slopbot/review.md, "Each call is recorded free, and only a Surplus spending denial blocks the route")', () => effect {
+    const dated = new Date(Date.now() + 90_000).toUTCString()
+    const past = new Date(Date.now() - 60_000).toUTCString()
+    const body = { type: "error", error: { type: "rate_limit_error", message: "Rate limit reached" } }
+    fake.reply((sent) => sent.model === "limit-dated", { raw: { status: 429, headers: { "retry-after": dated }, body } })
+    fake.reply((sent) => sent.model === "limit-past-dated", { raw: { status: 429, headers: { "retry-after": past }, body } })
+    const future = try ask(call("surplus-anthropic", "limit-dated"))
+    const elapsed = try ask(call("surplus-anthropic", "limit-past-dated"))
+    const futureSeconds = (future as { readonly retryAfterSeconds?: number }).retryAfterSeconds
+    try same(
+      {
+        futureCategory: (future as { readonly category?: string }).category,
+        futureSeconds: futureSeconds !== undefined && futureSeconds > 80 && futureSeconds <= 90,
+        pastSeconds: (elapsed as { readonly retryAfterSeconds?: number }).retryAfterSeconds,
+      },
+      { futureCategory: "RateLimited", futureSeconds: true, pastSeconds: 0 },
+    )
+  })
 })
