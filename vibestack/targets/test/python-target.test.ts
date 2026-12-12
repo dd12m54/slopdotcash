@@ -1034,4 +1034,52 @@ describe("Mode-1 Python native emitter and TargetBackend", () => {
       process.env.PATH = origPath;
     }
   });
+
+  it("reads xdist from the venv's own Python version, not a stale lib directory", async () => {
+    const scenarios: ReadonlyArray<{
+      readonly cfg: string;
+      readonly stale: string;
+      readonly staleXdist: boolean;
+      readonly current: string;
+      readonly currentXdist: boolean;
+      readonly parallel: boolean;
+    }> = [
+      { cfg: "home = /usr/bin\nversion = 3.12.4\n", stale: "python3.11", staleXdist: true, current: "python3.12", currentXdist: false, parallel: false },
+      { cfg: "home = /usr/bin\nversion_info = 3.12.4.final.0\n", stale: "python3.11", staleXdist: false, current: "python3.12", currentXdist: true, parallel: true },
+      { cfg: "home = /usr/bin\nversion = 3.13.1\n", stale: "python3.12", staleXdist: true, current: "python3.13t", currentXdist: false, parallel: false },
+    ];
+    for (const scenario of scenarios) {
+      const ownerDir = makeTempDir("vs-py-venv-lib-");
+      fs.mkdirSync(path.join(ownerDir, "tests"), { recursive: true });
+      fs.writeFileSync(path.join(ownerDir, "tests", "test_a.py"), "def test_a():\n    assert True\n", "utf8");
+      fs.writeFileSync(path.join(ownerDir, "tests", "test_b.py"), "def test_b():\n    assert True\n", "utf8");
+      const venvBin = path.join(ownerDir, ".venv", "bin");
+      fs.mkdirSync(venvBin, { recursive: true });
+      const argsLog = path.join(ownerDir, "pytest-args.txt");
+      fs.writeFileSync(
+        path.join(venvBin, "pytest"),
+        `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "pytest 8.0.0"; exit 0; fi\nprintf '%s' "$*" > "${argsLog}"\nexit 0\n`,
+        { mode: 0o755 },
+      );
+      fs.writeFileSync(path.join(ownerDir, ".venv", "pyvenv.cfg"), scenario.cfg, "utf8");
+      for (const [name, xdist] of [[scenario.stale, scenario.staleXdist], [scenario.current, scenario.currentXdist]] as const) {
+        const sp = path.join(ownerDir, ".venv", "lib", name, "site-packages");
+        fs.mkdirSync(sp, { recursive: true });
+        if (xdist) fs.mkdirSync(path.join(sp, "xdist"));
+      }
+      const res = await pythonTarget.runTests!({
+        root: ownerDir,
+        ownerDir,
+        dirPrefix: "",
+        owner: defaultPythonOwner(),
+        specs: [],
+        mode: "normal",
+        fresh: true,
+        memory: makeMemory(ownerDir),
+      });
+      expect(res?.ok, res?.detail).toBe(true);
+      const args = fs.readFileSync(argsLog, "utf8").split(" ");
+      expect(args.includes("-n")).toBe(scenario.parallel);
+    }
+  });
 });
