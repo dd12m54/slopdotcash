@@ -190,7 +190,7 @@ effect function pullFilePaths(repository: string, number: number) {
   return paths
 }
 
-effect function verifiedRevertPull(repository: string, pullNumber: number, pull: typeof PullState.Type) {
+export effect function verifiedRevertPull(repository: string, pullNumber: number, pull: typeof PullState.Type) {
   const candidates = revertedPullNumbers(repository, pull).filter((number) => number !== pullNumber)
   if (candidates.length === 0) return false
   const body = pull.body ?? ""
