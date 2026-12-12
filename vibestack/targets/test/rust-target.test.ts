@@ -1019,6 +1019,23 @@ fn parity_runtime_and_conformance() {
     const commented = scenario({ "clippy.toml": "# allow-unwrap-in-tests = false\n" });
     expect(commented).toContain("allow-unwrap-in-tests = true");
 
+    const multilineArray = scenario({
+      "clippy.toml": 'disallowed-names = [\n  ["foo"]\n]\nallow-unwrap-in-tests = true\n\n[[disallowed-methods]]\npath = "std::process::exit"\n',
+    });
+    expect(multilineArray?.split("allow-unwrap-in-tests").length).toBe(2);
+    expect(multilineArray?.indexOf("allow-expect-in-tests = true"))
+      .toBeLessThan(multilineArray?.indexOf("[[disallowed-methods]]") ?? -1);
+    expect(multilineArray?.indexOf("allow-expect-in-tests = true"))
+      .toBeGreaterThan(multilineArray?.indexOf('["foo"]') ?? -1);
+
+    const multilineString = scenario({
+      "clippy.toml": 'note = """\n[disallowed]\nallow-unwrap-in-tests = false\n"""\nallow-expect-in-tests = true\n\n[[disallowed-methods]]\npath = "std::process::exit"\n',
+    });
+    expect(multilineString).toContain("allow-unwrap-in-tests = true");
+    expect(multilineString?.split("allow-expect-in-tests").length).toBe(2);
+    expect(multilineString?.indexOf("allow-unwrap-in-tests = true"))
+      .toBeLessThan(multilineString?.indexOf("[[disallowed-methods]]") ?? -1);
+
     const root = makeTempDir("vs-rust-clippy-");
     fs.mkdirSync(path.join(root, "crates/app/clippy.toml"), { recursive: true });
     fs.writeFileSync(path.join(root, "clippy.toml"), 'msrv = "1.80"\n', "utf8");

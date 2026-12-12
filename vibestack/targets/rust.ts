@@ -108,20 +108,49 @@ export function ensureClippyConfDir(root: string, ownerDir: string): string | un
     if (found || !withinRoot || dir === rootDir || path.dirname(dir) === dir) break;
   }
   const lines = userContent.split("\n");
-  const headerAt = lines.findIndex((line) =>
-    /^\s*\[\[?[A-Za-z0-9_."'-]+(?:\s*\.\s*[A-Za-z0-9_."'-]+)*\s*\]\]?\s*(?:#.*)?\r?$/.test(line));
   const present = new Map<string, boolean>();
+  let headerAt = -1;
+  let depth = 0;
   let triple: string | undefined;
-  for (const line of headerAt === -1 ? lines : lines.slice(0, headerAt)) {
-    if (triple !== undefined) {
-      if (line.includes(triple)) triple = undefined;
-      continue;
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index] ?? "";
+    if (triple === undefined && depth === 0) {
+      if (/^\s*\[\[?[A-Za-z0-9_."'-]+(?:\s*\.\s*[A-Za-z0-9_."'-]+)*\s*\]\]?\s*(?:#.*)?\r?$/.test(line)) {
+        headerAt = index;
+        break;
+      }
+      for (const key of CLIPPY_TEST_ALLOW_KEYS) {
+        const match = new RegExp(`^\\s*(?:"${key}"|'${key}'|${key})\\s*=\\s*(false\\b)?`).exec(line);
+        if (match) present.set(key, match[1] !== undefined);
+      }
     }
-    for (const key of CLIPPY_TEST_ALLOW_KEYS) {
-      const match = new RegExp(`^\\s*(?:"${key}"|'${key}'|${key})\\s*=\\s*(false\\b)?`).exec(line);
-      if (match) present.set(key, match[1] !== undefined);
+    let quote: string | undefined;
+    for (let i = 0; i < line.length; i++) {
+      const rest = line.slice(i);
+      if (triple !== undefined) {
+        if (triple === '"""' && line[i] === "\\") i++;
+        else if (rest.startsWith(triple)) {
+          triple = undefined;
+          i += 2;
+        }
+        continue;
+      }
+      if (quote !== undefined) {
+        if (quote === '"' && line[i] === "\\") i++;
+        else if (line[i] === quote) quote = undefined;
+        continue;
+      }
+      if (rest.startsWith('"""') || rest.startsWith("'''")) {
+        triple = rest.slice(0, 3);
+        i += 2;
+        continue;
+      }
+      const ch = line[i];
+      if (ch === "#") break;
+      if (ch === '"' || ch === "'") quote = ch;
+      else if (ch === "[" || ch === "{") depth++;
+      else if (ch === "]" || ch === "}") depth = Math.max(0, depth - 1);
     }
-    triple = ['"""', "'''"].find((delim) => line.split(delim).length % 2 === 0);
   }
   if ([...present.values()].some(Boolean)) return undefined;
   const missingLines = CLIPPY_TEST_ALLOW_KEYS
