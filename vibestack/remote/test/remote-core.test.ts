@@ -166,6 +166,32 @@ describe("applyDelta", () => {
     expect(fs.statSync(path.join(box, "bin/run.sh")).mode & 0o111).not.toBe(0);
     expect(fs.readlinkSync(path.join(box, "link.txt"))).toBe("dup-a.txt");
   });
+  it("refuses a symlink target a Windows laptop would read as absolute", async () => {
+    for (const target of ["\\\\server\\share\\x", "\\rooted\\x", "C:\\outside.txt"]) {
+      const dir = repo({ "seed.txt": "seed\n" });
+      const index = path.join(dir, ".git", "vsr.index");
+      const base = (await snapshot({ worktree: dir, indexFile: index }, opts)).commit;
+      fs.symlinkSync(target, path.join(dir, "link.txt"));
+      const bad = (await snapshot({ worktree: dir, indexFile: index }, opts)).commit;
+      const box = fs.mkdtempSync(path.join(os.tmpdir(), "vsr-unc-"));
+      dirs.push(box);
+      git(dir, "worktree", "add", "-q", "--detach", box, base);
+      await expect(applyDelta(box, base, bad, "target-wins")).rejects.toThrow(/outside worktree/);
+      expect(fs.existsSync(path.join(box, "link.txt"))).toBe(false);
+    }
+    // The same target one hop away, through a link already on disk.
+    const dir = repo({ "seed.txt": "seed\n" });
+    const index = path.join(dir, ".git", "vsr.index");
+    const base = (await snapshot({ worktree: dir, indexFile: index }, opts)).commit;
+    fs.symlinkSync("hop", path.join(dir, "link.txt"));
+    const bad = (await snapshot({ worktree: dir, indexFile: index }, opts)).commit;
+    const box = fs.mkdtempSync(path.join(os.tmpdir(), "vsr-unc-hop-"));
+    dirs.push(box);
+    git(dir, "worktree", "add", "-q", "--detach", box, base);
+    fs.symlinkSync("\\\\server\\share\\x", path.join(box, "hop"));
+    await expect(applyDelta(box, base, bad, "target-wins")).rejects.toThrow(/outside worktree/);
+    expect(fs.existsSync(path.join(box, "link.txt"))).toBe(false);
+  });
 });
 
 describe("safePath", () => {
