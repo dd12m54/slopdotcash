@@ -236,9 +236,16 @@ release to omit agent-client records when the live site served the exact
 legacy revision `bd8ab0f67fa344e04e06910ad15257184c6e41a2`. The operator
 decision of 4 December 2026 (`d0df960e6`) granted the same one-time skip when
 production serves exact revision `b3131001fc24299e4f0f26a821eabaa3af3eeb21`
-following the 4 December skill promotion (`7d2ea7b0`). Later native releases
-once a newer commit is served require records for the affected workflows. An
-unreadable or unrelated served revision requires records for every workflow.
+following the 4 December skill promotion (`7d2ea7b0`).
+
+On 11 December 2026 the operator authorized publication of #4821 without
+the eight contributor-skill records. This applies only while production
+serves `1c64b1185cce9f3c5475655436ff8ed78360aea3` and the first parent
+of the release is `c439eba9572aead877c5ae8cdf50aaafae1e91b9`. The diff must
+contain exactly the exception, its log message, its regression test and this
+document. The release logs the exception and claims no client results.
+Other workflows and later releases require their usual evidence. An unreadable
+or unrelated served revision requires records for every workflow.
 [Agent-client release gate](../apps/operations/src/release/evidence/agentClients.vibe)
 
 ### Native October proposal import
@@ -366,7 +373,7 @@ Release-bundle deploys additionally read `SLOP_RELEASE_BUNDLE`,
 | Service | Required `expectedSecrets` |
 | --- | --- |
 | `app/pages` (`apps/app`) | `OPERATOR_GITHUB_IDS`, `TRACE_AUTH_SECRET` |
-| `backend/identity` (`apps/backend`) | `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_INTAKE_STATUS_TOKEN`, `IDENTITY_ASSERTION_KEY`, `IDENTITY_STATE_KEY` |
+| `backend/identity` (`apps/backend`) | `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `IDENTITY_ASSERTION_KEY`, `IDENTITY_STATE_KEY` |
 | `fees/feeConverter` (`apps/fees`) | `FEE_WALLET_KEY_BASE`, `FEE_WALLET_KEY_ETHEREUM`, `FEE_WALLET_KEY_ROBINHOOD`, `FEE_WALLET_KEY_SOLANA`, `RPC_URL_BASE`, `RPC_URL_ETHEREUM`, `RPC_URL_ROBINHOOD`, `RPC_URL_SOLANA`, `SOLANA_RECOVERY_RPC_URL` |
 | `operations/notify` (`apps/operations`) | `ADMIN_EMAILS` |
 | `settlement/attester` (`apps/settlement`) | `PAYMENT_RPC_URLS`, `SIGNER_PRIVATE_KEY`, `SOLANA_SIGNER_SEED`, `TEST_SIGNER_PRIVATE_KEY`, `TEST_SOLANA_SIGNER_SEED` |
@@ -376,3 +383,5 @@ Release-bundle deploys additionally read `SLOP_RELEASE_BUNDLE`,
 Services with optional-only secrets (`fees/submissionFee`,
 `settlement/referralAccrual`) and optional per-service integrations are
 declared under `optionalSecrets` in each reviewed `apps/*/wrangler/*.jsonc`.
+`operations/notify` reads the optional `GITHUB_INTAKE_STATUS_TOKEN`;
+`backend/identity` allows its unused copy until an operator deletes it.

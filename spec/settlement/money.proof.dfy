@@ -2225,3 +2225,217 @@ lemma lawSponsoredSplitHolds_ensures(a: seq<int>)
     AmountValueOrder(fee, again);
   }
 }
+
+lemma SponsoredScaleSum()
+  ensures smallAmount(basisPointsScale + securityFeeOnTopBasisPoints) == [500, 11, 0, 0, 0, 0]
+  ensures validAmount([500, 11, 0, 0, 0, 0])
+  ensures Std.Collections.Seq.FoldLeft((n: int, d: int) => 1000*n+d, 0, reverseAmount([500, 11, 0, 0, 0, 0])) == 11500
+  ensures positiveAmount([500, 11, 0, 0, 0, 0])
+{
+  assert securityFeeOnTopBasisPoints == 1500 && basisPointsScale == 10000;
+  PaddedValueZero([0, 0, 0, 0]);
+  AmountValueCons(11, [0, 0, 0, 0]);
+  assert [11, 0, 0, 0, 0] == [11] + [0, 0, 0, 0];
+  AmountValueCons(500, [11, 0, 0, 0, 0]);
+  assert [500, 11, 0, 0, 0, 0] == [500] + [11, 0, 0, 0, 0];
+  assert zero == [0];
+  PaddedValueZero(zero);
+  AmountValueOrder([500, 11, 0, 0, 0, 0], zero);
+}
+
+lemma lawSponsoredPrincipalInverse_ensures(a: seq<int>)
+  ensures (lawSponsoredPrincipalInverse(a) == true)
+{
+  if validAmount(a) && positiveAmount(a) {
+    var h := (n: int, d: int) => 1000*n+d;
+    OnTopScales();
+    SponsoredScaleSum();
+    SecurityFeeOnTopValue(a);
+    lawFullSponsoredConservation_ensures(a);
+    var fee := securityFeeOnTopAmount(a);
+    var reserved := sponsoredReservedAmount(a);
+    var scale := smallAmount(basisPointsScale);
+    var combined := smallAmount(basisPointsScale + securityFeeOnTopBasisPoints);
+    var scaled := multiplyAmounts(reserved, scale);
+    lawMultiplyValid_ensures(reserved, scale);
+    AmountValueAdd(a, fee);
+    AmountValueMultiply(reserved, scale);
+    var divided := divideAmounts(scaled, combined);
+    lawDivisionValid_ensures(scaled, combined);
+    DivisionValue(scaled, combined);
+    var p := sponsoredPrincipalAmount(reserved);
+    assert p == divided.quotient;
+    var aVal := Std.Collections.Seq.FoldLeft(h, 0, reverseAmount(a));
+    var fVal := Std.Collections.Seq.FoldLeft(h, 0, reverseAmount(fee));
+    var pVal := Std.Collections.Seq.FoldLeft(h, 0, reverseAmount(p));
+    var remVal := Std.Collections.Seq.FoldLeft(h, 0, reverseAmount(divided.remainder));
+    assert pVal * 11500 + remVal == (aVal + fVal) * 10000;
+    assert 0 <= remVal < 11500;
+    assert aVal * 1500 <= fVal * 10000 && fVal * 10000 < aVal * 1500 + 10000;
+    assert aVal * 11500 <= pVal * 11500 + remVal && pVal * 11500 + remVal < aVal * 11500 + 10000;
+    assert pVal == aVal;
+    AmountValueOrder(p, a);
+    assert equalAmounts(p, a);
+    assert zero == [0];
+    PaddedValueZero(zero);
+    AmountValueOrder(a, zero);
+    AmountValueOrder(p, zero);
+    assert positiveAmount(p);
+    SecurityFeeOnTopValue(p);
+    var pFee := securityFeeOnTopAmount(p);
+    var pReserved := sponsoredReservedAmount(p);
+    lawAdditionValid_ensures(p, pFee);
+    AmountValueAdd(p, pFee);
+    CeilingUnique(aVal * 1500, fVal, Std.Collections.Seq.FoldLeft(h, 0, reverseAmount(pFee)));
+    AmountValueOrder(pReserved, reserved);
+    assert equalAmounts(pReserved, reserved);
+  }
+}
+
+lemma lawFullSponsoredGrossConservation_ensures(gross: seq<int>)
+  ensures (lawFullSponsoredGrossConservation(gross) == true)
+{
+  if sponsoredSplitPossible(gross) {
+    OnTopScales();
+    SponsoredScaleSum();
+    var scale := smallAmount(basisPointsScale);
+    var combined := smallAmount(basisPointsScale + securityFeeOnTopBasisPoints);
+    var scaled := multiplyAmounts(gross, scale);
+    lawMultiplyValid_ensures(gross, scale);
+    lawDivisionValid_ensures(scaled, combined);
+    var p := sponsoredPrincipalAmount(gross);
+    assert validAmount(p);
+    SecurityFeeOnTopValue(p);
+    var fee := sponsoredFeeFromGross(gross);
+    assert fee == securityFeeOnTopAmount(p);
+    assert validAmount(fee);
+    var reserved := sponsoredReservedAmount(p);
+    assert reserved == addAmounts(p, fee);
+    assert equalAmounts(reserved, gross);
+    lawSponsoredSplitHolds_ensures(p);
+    assert sponsoredSplit(reserved, fee);
+    lawEqualOrder_ensures(reserved, gross, fee);
+    lawSubtractCongruence_ensures(reserved, gross, fee);
+    var rest1 := subtractAmounts(reserved, fee);
+    var rest2 := subtractAmounts(gross, fee);
+    lawAdditionValid_ensures(p, fee);
+    lawSubtractionValid_ensures(reserved, fee);
+    lawSubtractionValid_ensures(gross, fee);
+    AmountValueOrder(rest1, rest2);
+    SecurityFeeOnTopValue(rest1);
+    SecurityFeeOnTopValue(rest2);
+    var h := (n: int, d: int) => 1000*n+d;
+    var rVal := Std.Collections.Seq.FoldLeft(h, 0, reverseAmount(rest1));
+    CeilingUnique(rVal * 1500, Std.Collections.Seq.FoldLeft(h, 0, reverseAmount(securityFeeOnTopAmount(rest1))), Std.Collections.Seq.FoldLeft(h, 0, reverseAmount(securityFeeOnTopAmount(rest2))));
+    AmountValueOrder(securityFeeOnTopAmount(rest1), securityFeeOnTopAmount(rest2));
+    lawEqualSubstitution_ensures(securityFeeOnTopAmount(rest1), securityFeeOnTopAmount(rest2), fee);
+  }
+}
+
+lemma RaisedFeeValue(a: seq<int>)
+  requires validAmount(a)
+  ensures validAmount(raisedFeeAmount(a))
+  ensures var h := (n: int, d: int) => 1000*n+d;
+    var amount := Std.Collections.Seq.FoldLeft(h,0,reverseAmount(a));
+    var charged := Std.Collections.Seq.FoldLeft(h,0,reverseAmount(raisedFeeAmount(a)));
+    0 <= charged <= amount && amount <= 10*charged < amount + 10
+{
+  var b := [10];
+  var h := (n: int, d: int) => 1000*n+d;
+  assert raisedFeeDivisor == 10;
+  assert validAmount(b);
+  AmountValueCons(10,[]);
+  AmountValueCons(1,[]);
+  PaddedValueZero(zero);
+  AmountValueOrder(b,zero);
+  assert positiveAmount(b);
+  lawDivisionValid_ensures(a,b);
+  DivisionValue(a,b);
+  var result := divideAmounts(a,b);
+  AmountValueOrder(result.remainder,zero);
+  AmountValueConsRange(result.quotient);
+  AmountValueConsRange(result.remainder);
+  var q := Std.Collections.Seq.FoldLeft(h,0,reverseAmount(result.quotient));
+  var rem := Std.Collections.Seq.FoldLeft(h,0,reverseAmount(result.remainder));
+  var charged := Std.Collections.Seq.FoldLeft(h,0,reverseAmount(raisedFeeAmount(a)));
+  lawAdditionValid_ensures(result.quotient,[1]);
+  if rem > 0 {
+    assert positiveAmount(result.remainder);
+    assert raisedFeeAmount(a) == addAmounts(result.quotient,[1]);
+    assert reverseAmount([1]) == [1];
+    assert Std.Collections.Seq.FoldLeft(h, 0, [1]) == 1;
+    AmountValueAdd(result.quotient,[1]);
+    assert charged == q+1;
+  } else {
+    assert raisedFeeAmount(a) == result.quotient;
+    assert charged == q;
+  }
+}
+
+lemma lawPoolFeeRate_ensures(month: int)
+  ensures (lawPoolFeeRate(month) == true)
+{
+  FeeDivisorValues();
+  assert quotient_settlement__money(basisPointsScale, raisedFeeDivisor) == 1000;
+}
+
+lemma lawPoolAmountsValid_ensures(month: int, a: seq<int>)
+  ensures (lawPoolAmountsValid(month, a) == true)
+{
+  if validAmount(a) {
+    lawOrdinaryAmountsValid_ensures(a);
+    RaisedFeeValue(a);
+    lawSubtractionValid_ensures(a, poolFeeAmount(month, a));
+  }
+}
+
+lemma lawPoolConservation_ensures(month: int, a: seq<int>)
+  ensures (lawPoolConservation(month, a) == true)
+{
+  if validAmount(a) {
+    lawFullOrdinaryConservation_ensures(a);
+    RaisedFeeValue(a);
+    var fee := raisedFeeAmount(a);
+    AmountValueOrder(a,fee);
+    assert compareAmounts(a,fee) >= 0;
+    lawSubtractionReconstructs_ensures(a,fee);
+    lawAddCommutative_ensures(fee,subtractAmounts(a,fee));
+  }
+}
+
+lemma lawRaisedFeeRoundsUp_ensures(a: seq<int>)
+  ensures (lawRaisedFeeRoundsUp(a) == true)
+{
+  if validAmount(a) {
+    var h := (n: int, d: int) => 1000*n+d;
+    var ten := [raisedFeeDivisor];
+    var fee := raisedFeeAmount(a);
+    var charged := multiplyAmounts(fee, ten);
+    var beyond := addAmounts(a, ten);
+    assert ten == [10] + [];
+    assert validAmount(ten);
+    RaisedFeeValue(a);
+    AmountValueCons(10,[]);
+    assert Std.Collections.Seq.FoldLeft(h, 0, reverseAmount(ten)) == 10;
+    lawMultiplyValid_ensures(fee, ten);
+    assert validAmount(charged);
+    AmountValueMultiply(fee, ten);
+    lawAdditionValid_ensures(a, ten);
+    assert validAmount(beyond);
+    AmountValueAdd(a, ten);
+    AmountValueOrder(a, charged);
+    AmountValueOrder(charged, beyond);
+    var amount := Std.Collections.Seq.FoldLeft(h, 0, reverseAmount(a));
+    var paid := Std.Collections.Seq.FoldLeft(h, 0, reverseAmount(fee));
+    var multiplied := Std.Collections.Seq.FoldLeft(h, 0, reverseAmount(charged));
+    var top := Std.Collections.Seq.FoldLeft(h, 0, reverseAmount(beyond));
+    assert multiplied == paid * 10;
+    assert top == amount + 10;
+    assert compareAmounts(a, charged) == (if amount > multiplied then 1 else if amount < multiplied then -1 else 0);
+    assert compareAmounts(charged, beyond) == (if multiplied > top then 1 else if multiplied < top then -1 else 0);
+    hide multiplyAmounts, addAmounts, compareAmounts, raisedFeeAmount, reverseAmount;
+    assert compareAmounts(a, charged) <= 0;
+    assert compareAmounts(charged, beyond) < 0;
+    reveal lawRaisedFeeRoundsUp;
+  }
+}

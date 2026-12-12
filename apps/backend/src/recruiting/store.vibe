@@ -1,4 +1,4 @@
-// spec/backend/recruitingOptIn.md, "Recruiting opt-in starts off by default and never exposes a member's email"; spec/backend/recruitingOptIn.md, "Introductions reach only opted-in open contributors through Slop Inbox with zero emails"
+// spec/backend/recruitingOptIn.md, "Recruiting opt-in starts off by default and never exposes a member's email"; spec/backend/recruitingOptIn.md, "Introductions reach only opted-in open contributors through Slop Inbox with zero emails"; spec/backend/accounts.md, "Public reads show only public open members and never publish anything"
 import { isoAt } from "@repo/platform/clock"
 import { randomId } from "@repo/platform/crypto"
 import { D1, first, rows, sql } from "@repo/platform/d1"
@@ -42,6 +42,7 @@ schema MemberTargetRow {
 }
 
 schema CountRow { readonly n: number }
+schema TokenRow { readonly token: string }
 
 const dayMs = 24 * 60 * 60 * 1000
 const duplicateWindowMs = 30 * dayMs
@@ -129,43 +130,61 @@ export effect function saveOptInState(input: SaveOptIn, nowMs: number) {
 }
 
 export effect function queryDirectory(languageFilter: string | undefined, projectFilter: string | undefined) {
+  const languageClause = languageFilter === undefined
+    ? sql`1 = 1`
+    : sql`EXISTS (SELECT 1 FROM json_each(r.languages_json) WHERE lower(value) = lower(${languageFilter}))`
+  const projectClause = projectFilter === undefined
+    ? sql`1 = 1`
+    : sql`EXISTS (SELECT 1 FROM json_each(r.projects_json) WHERE lower(value) = lower(${projectFilter}))`
   const found = try rows(
     DirectoryRow,
     sql`SELECT r.github_id, m.login, r.languages_json, r.projects_json, r.note, r.opted_in_at, r.updated_at
       FROM recruiting_opt_in r
       JOIN points_members m ON m.github_id = r.github_id
       WHERE r.opted_in = 1 AND m.closed_at IS NULL AND m.public = 1
+        AND ${languageClause}
+        AND ${projectClause}
       ORDER BY coalesce(r.opted_in_at, r.updated_at) DESC, m.login ASC
       LIMIT 200`,
   )
-  const wantedLanguage = languageFilter?.toLowerCase()
-  const wantedProject = projectFilter?.toLowerCase()
-  const allLanguages = new Set<string>()
-  const allProjects = new Set<string>()
+  const languageRows = try rows(
+    TokenRow,
+    sql`SELECT DISTINCT je.value AS token
+      FROM recruiting_opt_in r
+      JOIN points_members m ON m.github_id = r.github_id,
+      json_each(r.languages_json) je
+      WHERE r.opted_in = 1 AND m.closed_at IS NULL AND m.public = 1 AND typeof(je.value) = 'text'`,
+  )
+  const projectRows = try rows(
+    TokenRow,
+    sql`SELECT DISTINCT je.value AS token
+      FROM recruiting_opt_in r
+      JOIN points_members m ON m.github_id = r.github_id,
+      json_each(r.projects_json) je
+      WHERE r.opted_in = 1 AND m.closed_at IS NULL AND m.public = 1 AND typeof(je.value) = 'text'`,
+  )
   const members: RecruitingDirectoryEntry[] = []
   for (const row of found) {
     const languages = try parseStringArray(row.languages_json)
     const projects = try parseStringArray(row.projects_json)
-    for (const language of languages) allLanguages.add(language)
-    for (const project of projects) allProjects.add(project)
-    const languageMatches = wantedLanguage === undefined || languages.some((entry) => entry.toLowerCase() === wantedLanguage)
-    const projectMatches = wantedProject === undefined || projects.some((entry) => entry.toLowerCase() === wantedProject)
-    if (languageMatches && projectMatches) {
-      members.push({
-        githubId: row.github_id,
-        login: row.login,
-        languages,
-        projects,
-        note: row.note,
-        optedInAt: row.opted_in_at ?? row.updated_at,
-      })
-    }
+    members.push({
+      githubId: row.github_id,
+      login: row.login,
+      languages,
+      projects,
+      note: row.note,
+      optedInAt: row.opted_in_at ?? row.updated_at,
+    })
   }
   return {
     members,
-    languages: [...allLanguages].sort((left, right) => left.localeCompare(right)),
-    projects: [...allProjects].sort((left, right) => left.localeCompare(right)),
+    languages: languageRows.map((entry) => entry.token).sort((left, right) => left.localeCompare(right)),
+    projects: projectRows.map((entry) => entry.token).sort((left, right) => left.localeCompare(right)),
   } satisfies RecruitingDirectoryAnswer
+}
+
+function soleHolderOf(login: string) {
+  return sql`(SELECT count(*) FROM points_members held WHERE lower(held.login) = lower(${login})) = 1`
 }
 
 export effect function readProfileStatus(login: string) {
@@ -174,7 +193,7 @@ export effect function readProfileStatus(login: string) {
     sql`SELECT m.github_id, m.login, m.public, r.opted_in, r.languages_json, r.projects_json, r.note
       FROM points_members m
       LEFT JOIN recruiting_opt_in r ON r.github_id = m.github_id
-      WHERE lower(m.login) = lower(${login}) AND m.closed_at IS NULL
+      WHERE lower(m.login) = lower(${login}) AND m.closed_at IS NULL AND ${soleHolderOf(login)}
       LIMIT 1`,
   )
   if (row === undefined || row.public !== 1 || row.opted_in !== 1) {
@@ -195,7 +214,7 @@ export effect function findOptedInTarget(targetLogin: string) {
     sql`SELECT m.github_id, m.login, m.public, r.opted_in, r.languages_json, r.projects_json, r.note
       FROM points_members m
       JOIN recruiting_opt_in r ON r.github_id = m.github_id
-      WHERE lower(m.login) = lower(${targetLogin}) AND m.closed_at IS NULL AND m.public = 1 AND r.opted_in = 1
+      WHERE lower(m.login) = lower(${targetLogin}) AND m.closed_at IS NULL AND m.public = 1 AND r.opted_in = 1 AND ${soleHolderOf(targetLogin)}
       LIMIT 1`,
   )
 }
@@ -229,25 +248,38 @@ export interface NewIntroduction {
   readonly projectId: string | null
 }
 
-export effect function deliverInboxIntroduction(input: NewIntroduction, nowMs: number) {
+export effect function deliverInboxIntroduction(input: NewIntroduction, nowMs: number, dailyLimit: number) {
   const at = try isoAt(nowMs)
+  const daySince = try isoAt(nowMs - dayMs)
+  const pairSince = try isoAt(nowMs - duplicateWindowMs)
   const id = `intro-${try randomId()}`
   const eventKey = `recruiting-intro:${id}`
-  const subject = input.company.slice(0, 80)
+  const subject = [...`@${input.requesterLogin} · ${input.company}`].slice(0, 80).join("")
   const projectSuffix = input.projectId === null ? "" : ` (project: ${input.projectId})`
-  const detail = `Recruiting introduction from @${input.requesterLogin} at ${input.company} for ${input.roleTitle}${projectSuffix}: ${input.message}`.slice(0, 1000)
+  const room = 1000 - [...input.message].length
+  const prefix = [
+    `Recruiting introduction from @${input.requesterLogin} at ${input.company} for ${input.roleTitle}${projectSuffix}: `,
+    `Recruiting introduction from @${input.requesterLogin} at ${input.company}…: `,
+    `Recruiting introduction from @${input.requesterLogin}…: `,
+  ].find((candidate) => [...candidate].length <= room) ?? ""
+  const detail = `${prefix}${input.message}`
   const db = try D1
-  try db.batch([
+  const results = try db.batch([
     sql`INSERT INTO recruiting_introductions (
       id, requester_github_id, requester_login, target_github_id, target_login,
       company, role_title, message, project_id, event_key, created_at
-    ) VALUES (
+    ) SELECT
       ${id}, ${input.requesterGithubId}, ${input.requesterLogin}, ${input.targetGithubId}, ${input.targetLogin},
       ${input.company}, ${input.roleTitle}, ${input.message}, ${input.projectId}, ${eventKey}, ${at}
-    )`,
+    WHERE NOT EXISTS (SELECT 1 FROM recruiting_introductions
+        WHERE requester_github_id = ${input.requesterGithubId} AND target_github_id = ${input.targetGithubId} AND created_at >= ${pairSince})
+      AND (SELECT count(*) FROM recruiting_introductions
+        WHERE requester_github_id = ${input.requesterGithubId} AND created_at >= ${daySince}) < ${dailyLimit}`,
     sql`INSERT INTO notifications (event_key, recipient_github_id, kind, subject, detail, action_path, source_at, created_at)
-      VALUES (${eventKey}, ${input.targetGithubId}, 'project_revision', ${subject}, ${detail}, '/account#recruiting', ${at}, ${at})`,
+      SELECT ${eventKey}, ${input.targetGithubId}, 'project_revision', ${subject}, ${detail}, '/account#recruiting', ${at}, ${at}
+      WHERE changes() = 1`,
   ])
+  if (results[0]?.changes !== 1 || results[1]?.changes !== 1) return undefined
   return {
     id,
     targetLogin: input.targetLogin,

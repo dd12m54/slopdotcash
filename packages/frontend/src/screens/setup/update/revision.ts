@@ -1,4 +1,4 @@
-// spec/backend/projects.md, "Owner revisions publish at once against the expected revision"; spec/backend/evaluationOptIn.md, "The settings control shows only the saved Yes and saves the owner's choice"; spec/frontend/presentation.md, "Setup presents Project, Rewards and Review with both skill previews"; spec/backend/projects.md, "An honor-system promise is the owner's opt-in on a positive monthly pool and changes no amount or payment"; spec/backend/projects.md, "Automatic-closure consent changes only by an owner revision or an administrator exception"; spec/frontend/readyLabelForm.md, "The control starts off with the defaults when nothing is saved, saves only bounded settings while on, and keeps the owner's numbers when turned off"; spec/backend/readyLabelSettings.md, "Ready-label settings are bounded, off when absent or disabled, and only add protected paths"; spec/backend/projects.md, "Appending a repository pauses the project and its work counts from next month"; spec/backend/closureConsent.md, "A saved edit records an explicit No only after an explicit Yes"; spec/frontend/projectDrafts.md, "Each saved setup draft has a strictly greater revision than the record it replaces"; spec/backend/intakeCap.md, "A recent count at or above the cap of an active project pauses it"; spec/backend/projects.md, "The maintainer share is an owner setting whose history only the server writes"; spec/backend/projects.md, "A current repository administrator moves the integration branch with a committed declaration"; spec/backend/submissionFeeSettings.md, "Submission fee settings are exact, bounded and off unless enabled with a valid amount"; spec/backend/projects.md, "An external prize keeps its event window and founder, and its pledge only rises once the event starts"
+// spec/backend/projects.md, "Owner revisions publish at once against the expected revision"; spec/backend/evaluationOptIn.md, "The settings control shows only the saved Yes and saves the owner's choice"; spec/frontend/presentation.md, "Setup presents Project, Rewards and Review with both skill previews"; spec/backend/projects.md, "An honor-system promise is the owner's opt-in on a positive monthly pool and changes no amount or payment"; spec/backend/projects.md, "Automatic-closure consent changes only by an owner revision or an administrator exception"; spec/frontend/readyLabelForm.md, "The control starts off with the defaults when nothing is saved, saves only bounded settings while on, and keeps the owner's numbers when turned off"; spec/backend/readyLabelSettings.md, "Ready-label settings are bounded, off when absent or disabled, and only add protected paths"; spec/backend/projects.md, "Appending a repository pauses the project and its work counts from next month"; spec/backend/closureConsent.md, "A saved edit records an explicit No only after an explicit Yes"; spec/frontend/projectDrafts.md, "Each saved setup draft has a strictly greater revision than the record it replaces"; spec/backend/intakeCap.md, "A recent count at or above the cap of an active project pauses it"; spec/backend/projects.md, "The maintainer share is an owner setting whose history only the server writes"; spec/backend/projects.md, "A current repository administrator moves the integration branch with a committed declaration"; spec/backend/submissionFeeSettings.md, "Submission fee settings are exact, bounded and off unless enabled with a valid amount"; spec/backend/projects.md, "An external prize keeps its event window and founder, and its pledge only rises once the event starts"; spec/settlement/prizeSigner.md, "A prize vault is never a project's monthly vault"
 import { classified, type RevisionChanges } from "@repo/backend/revisionChanges";
 import { formatBaseUnits } from "@repo/settlement/kernels/amounts";
 import { isChain } from "@repo/settlement/kernels/networks";
@@ -12,7 +12,7 @@ import { branchChangeAllowed, branchConflictText, changeEffect, entryNumber, ent
 import { maxShareBasisPoints } from "../../../../gen/settlement__maintainerShare.ts";
 import { defaultMinor, maxMinor, minMinor, type RepositoryLookup, stableDecimals, submissionFeeSettingOf } from "@repo/backend/client";
 import type { IntegrationBranchChoice, StoredRepository } from "../../../flows/projects/github.vibe";
-import { boundedText, type FundingChoice, type MonthlyPoolValue, monthlyCapDisplay, monthlyPoolValue, type RewardAssetKind, rewardFields, validRepositoryPath } from "../../../flows/projects/proposal.ts";
+import { boundedContribution, boundedText, type FundingChoice, type MonthlyPoolValue, monthlyCapDisplay, monthlyPoolValue, type RewardAssetKind, rewardFields, validRepositoryPath } from "../../../flows/projects/proposal.ts";
 import { type AssetKind, assetSymbol, formatRewardCapDisplay } from "../../../kernels/assetText.ts";
 import { contributionLabels, type SkillRuleField, skillRuleFields } from "../fields/contribution.ts";
 import { type LinkInput, normalizeWebsiteInput, normalizeXInput, withOwnerLinks, xInputValue } from "../../../kernels/projectLinks.ts";
@@ -240,7 +240,7 @@ function positive(minor: string | undefined): boolean {
 /** @throws {never} */
 export function isAssetFixed(manifest: ManagedManifest): boolean {
   const reward = manifest.reward;
-  return reward.kind === "monthly-pool" && (reward.fundingState === "committed" || reward.paymentMode === "enabled" || positive(reward.committedMinor) || (manifest.escrow?.deployments.length ?? 0) > 0);
+  return reward.kind === "monthly-pool" && (reward.fundingState === "committed" || reward.paymentMode === "enabled" || positive(reward.committedMinor) || (manifest.escrow?.deployments.some((deployment) => recordOf(deployment).kind !== "prize") ?? false));
 }
 
 function savedChoice(saved: unknown): SavedConsent {
@@ -272,8 +272,9 @@ type FeeAmount = { readonly kind: "amount"; readonly minor: string } | { readonl
 
 /** @throws {never} */
 export function feeAmountOf(text: string): FeeAmount {
-  const typed = text.trim().replace(/^\$/u, "").trim();
-  if (typed === "") return { kind: "amount", minor: String(defaultMinor) };
+  const trimmed = text.trim();
+  if (trimmed === "") return { kind: "amount", minor: String(defaultMinor) };
+  const typed = trimmed.replace(/^\$/u, "").trim();
   const match = feeAmountPattern.exec(typed);
   const minor = match === null ? undefined : BigInt(match[1] ?? "0") * stableUnit + BigInt((match[2] ?? "").padEnd(stableDecimals, "0"));
   return minor !== undefined && minor >= BigInt(minMinor) && minor <= BigInt(maxMinor)
@@ -346,21 +347,25 @@ function nextFee(current: Json | undefined, on: boolean, amount: FeeAmount, stan
 function entriesOf(manifest: ManagedManifest, value: UpdateDraft): Entries {
   const cap = entryOf(value.intakeCap.trim(), capDigits);
   const capValid = intakeCapEntryValid(cap);
-  const shareText = value.maintainerShare.trim().replace(/%$/u, "").trim();
+  const shareTrimmed = value.maintainerShare.trim();
+  const shareText = shareTrimmed === "%" ? shareTrimmed : shareTrimmed.replace(/%$/u, "").trim();
   const share = entryOf(shareText, shareDigits);
   const publishedShare = manifest.reward.maintainerShare ?? 0;
   const unchangedShare = shareBasisPointsOf(shareText) === publishedShare && publishedShare % 100 !== 0;
   const shareValid = unchangedShare || shareEntryValid(share);
   const amount = feeAmountOf(value.submissionFeeAmount);
   const feeOn = value.submissionFee === "true";
+  const publishedFee = feeRecord(manifest.slopbot);
+  const feeTyped = value.submissionFeeAmount.trim().replace(/^\$/u, "").trim();
+  const unchangedFee = feeOn && publishedFee?.enabled === true && typeof publishedFee.amountMinor === "string" && feeText(publishedFee.amountMinor) === feeTyped;
   const standingAccepted = value.standingDeposits !== "false";
   return {
     cap: entryOrPublished(capValid, entryNumber(cap), manifest.slopbot?.intakeCap ?? 0),
     capError: capValid ? undefined : `Enter a whole number from ${minCap} to ${maxCap}, or leave it empty.`,
     share: unchangedShare ? publishedShare : entryOrPublished(shareValid, entryNumber(share) * 100, publishedShare),
     shareError: shareValid ? undefined : `Enter a whole number from 0 to ${maxShareBasisPoints / 100}, or leave it empty.`,
-    fee: nextFee(feeRecord(manifest.slopbot), feeOn, amount, standingAccepted),
-    feeError: feeOn && amount.kind === "invalid" ? amount.error : undefined,
+    fee: nextFee(publishedFee, feeOn, amount, standingAccepted),
+    feeError: feeOn && amount.kind === "invalid" && !unchangedFee ? amount.error : undefined,
   };
 }
 
@@ -418,6 +423,10 @@ export function initialDraft(manifest: ManagedManifest, now: Date = new Date()):
 
 function lengthError(value: string, minimum: number, maximum: number): string | undefined {
   return boundedText(value, minimum, maximum) ? undefined : `Enter ${minimum} to ${maximum} characters.`;
+}
+
+function contributionError(value: string, minimum: number, maximum: number): string | undefined {
+  return boundedContribution(value, minimum, maximum) ? undefined : `Enter ${minimum} to ${maximum} characters.`;
 }
 
 function linkError(input: LinkInput): string | undefined {
@@ -516,8 +525,8 @@ function errorsOf(value: UpdateDraft, added: ReadonlyArray<PendingRepository>, f
     ["goal", lengthError(value.goal, 24, 600)],
     ["website", linkError(normalizeWebsiteInput(value.website))],
     ["x", linkError(normalizeXInput(value.x))],
-    ["criteria", lengthError(value.criteria, 6, 2_000)],
-    ...skillRuleFields.map((field) => [field, value[field].trim() === "" ? undefined : lengthError(value[field], 1, 2_000)] as const),
+    ["criteria", contributionError(value.criteria, 6, 2_000)],
+    ...skillRuleFields.map((field) => [field, value[field].trim() === "" ? undefined : contributionError(value[field], 1, 2_000)] as const),
     ["monthlyAmount", !bountyOnly && choice.mode === "monthly" && !amount.valid ? amount.error : undefined],
     ...(token ? [[token.field, token.message] as const] : []),
     ["maintainerShare", !bountyOnly && monthly && choice.mode === "monthly" ? entries.shareError : undefined],

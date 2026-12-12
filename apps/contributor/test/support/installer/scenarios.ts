@@ -133,6 +133,9 @@ export function unboundedOrIrregularContentsRefuse(): void {
   const withoutRevision = (files: Readonly<Record<string, Buffer>>) => Object.fromEntries(Object.entries(files).filter(([path]) => path !== "references/revision.txt"));
   const contentsKey = `/repos/SlopDotCash/slopdotcash/contents/skills/${staticSkill}?ref=${revisionA}`;
   refusedLeavingNothing("archive-extra-file", "archive files do not exactly match the canonical skill file list", (files) => ({ archive: { ...files, "references/extra.md": Buffer.from("not in the tree\n") } }));
+  refusedLeavingNothing("archive-windows-device", "archive path is not canonical", (files) => ({ archive: { ...files, "references/CON.md": Buffer.from("device name\n") } }));
+  refusedLeavingNothing("archive-trailing-dot", "archive path is not canonical", (files) => ({ archive: { ...files, "references/guide.": Buffer.from("trailing dot\n") } }));
+  refusedLeavingNothing("archive-colon", "archive path is not canonical", (files) => ({ archive: { ...files, "references/10:00.md": Buffer.from("colon\n") } }));
   refusedLeavingNothing("archive-missing-file", "archive files do not exactly match the canonical skill file list", (files) => ({ archive: withoutRevision(files) }));
   refusedLeavingNothing("archive-entry-count", "unsafe archive entry count", (files) => ({ archive: { ...files, ...references(31, (index) => Buffer.from(`archived file ${index}\n`)) } }));
   refusedLeavingNothing("archive-entry-size", "declared entry size exceeds limit", (files) => ({ archive: { ...files, "references/large.md": Buffer.alloc(entryLimit + 1, 97) } }));

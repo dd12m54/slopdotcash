@@ -1,10 +1,10 @@
-// spec/frontend/projections.md, "Story: Let anyone fund a project from its public page and see who funded"; spec/settlement/vaultDeposits.md, "The funders read lists the newest 50 deposits with the full count and names a depositor only by one public, open, wallet-signed registration"
+// spec/frontend/projections.md, "Story: Let anyone fund a project from its public page and see who funded"; spec/settlement/vaultDeposits.md, "The funders read lists the newest 50 deposits with the full count and names a depositor only by one public, open, wallet-signed registration"; spec/settlement/usdInvoices.md, "Public attribution lists only VaultFunded invoices and omits all secret payment references"
 import { formatBaseUnits } from "@repo/settlement/kernels/amounts";
 import { Button, DataState, ExternalLink, ListItem, NetworkMark, Skeleton, TokenAmount } from "@repo/ui";
 import { ExternalLink as LinkOut } from "lucide-react";
 import { useState } from "react";
 import { type FundersView, noFundersText } from "../../../../gen/frontend__projections.ts";
-import { CHAIN_NAMES, knownAssetSymbol } from "../../../kernels/assetText.ts";
+import { CHAIN_NAMES, type NamedRewardAsset, paymentAssetSymbol } from "../../../kernels/assetText.ts";
 import { transactionUrl } from "../../../kernels/explorers.ts";
 import { formatDate } from "../../projects/summary.ts";
 import type { ProjectDeposits } from "./funding.vibe";
@@ -12,6 +12,7 @@ import type { ProjectDeposits } from "./funding.vibe";
 export type VaultFundersProps = {
   view: FundersView;
   funders?: ProjectDeposits;
+  asset?: NamedRewardAsset;
   onRetry: () => void;
 };
 
@@ -32,12 +33,32 @@ function Depositor({ address }: { address: string }) {
   );
 }
 
-function FunderRow({ deposit }: { deposit: Deposit }) {
+function safeHttpsHref(raw: string | null | undefined): string | undefined {
+  if (!raw || !raw.startsWith("https://")) return undefined;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "https:" && parsed.username === "" && parsed.password === "" && parsed.hostname.length > 0 ? raw : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function FunderRow({ deposit, asset }: { deposit: Deposit; asset?: NamedRewardAsset }) {
   const href = transactionUrl(deposit.network, deposit.transactionId);
+  const attribution = deposit.invoiceAttribution;
+  const funderHref = safeHttpsHref(attribution?.funderUrl);
   return (
     <ListItem
       title={
-        deposit.githubLogin ? (
+        attribution ? (
+          funderHref ? (
+            <ExternalLink href={funderHref} className={linkClass}>
+              {attribution.funderName}
+            </ExternalLink>
+          ) : (
+            <span className="font-bold text-foreground">{attribution.funderName}</span>
+          )
+        ) : deposit.githubLogin ? (
           <a href={`/contributors/${encodeURIComponent(deposit.githubLogin)}`} className={linkClass}>
             {deposit.githubLogin}
           </a>
@@ -46,10 +67,17 @@ function FunderRow({ deposit }: { deposit: Deposit }) {
         )
       }
       detail={
-        <span className="flex items-center gap-1">
+        <span className="flex flex-wrap items-center gap-1">
           <NetworkMark network={CHAIN_NAMES[deposit.chain]} showName={false} size="sm" />
           {formatDate(deposit.depositedAt)}
-          {deposit.githubLogin ? (
+          {attribution ? (
+            <>
+              {" · "}
+              <span>USD invoice {attribution.invoiceNumber}</span>
+              {" · "}
+              <Depositor address={deposit.depositor} />
+            </>
+          ) : deposit.githubLogin ? (
             <>
               {" · "}
               <Depositor address={deposit.depositor} />
@@ -60,7 +88,7 @@ function FunderRow({ deposit }: { deposit: Deposit }) {
       trailing={
         <TokenAmount
           value={formatBaseUnits({ value: BigInt(deposit.amountBase), decimals: deposit.assetDecimals })}
-          symbol={knownAssetSymbol({ network: deposit.network, assetAddress: deposit.assetAddress, assetDecimals: deposit.assetDecimals })}
+          symbol={paymentAssetSymbol({ network: deposit.network, assetAddress: deposit.assetAddress, assetDecimals: deposit.assetDecimals }, asset)}
           token={deposit.assetAddress}
         />
       }
@@ -75,7 +103,7 @@ function FunderRow({ deposit }: { deposit: Deposit }) {
   );
 }
 
-export function VaultFunders({ view, funders, onRetry }: VaultFundersProps) {
+export function VaultFunders({ view, funders, asset, onRetry }: VaultFundersProps) {
   const [showAll, setShowAll] = useState(false);
   if (view === "FundersHidden") return null;
   const deposits = funders?.deposits ?? [];
@@ -83,7 +111,7 @@ export function VaultFunders({ view, funders, onRetry }: VaultFundersProps) {
     <>
       <ul className="flex flex-col">
         {(showAll ? deposits : deposits.slice(0, shownRows)).map((deposit) => (
-          <FunderRow key={deposit.id} deposit={deposit} />
+          <FunderRow key={deposit.id} deposit={deposit} asset={asset} />
         ))}
       </ul>
       {deposits.length > shownRows ? (

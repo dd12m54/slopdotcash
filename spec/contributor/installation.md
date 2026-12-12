@@ -20,6 +20,9 @@ require shell conformance.
 
 A contributor receives exact canonical bytes, keeps prior verified versions,
 and authorizes installed skills locally without a live authorization request.
+A skill path segment Windows cannot materialize as named — a device name, a
+trailing dot or space, or one of `<>:"|?*` — is refused by the template index
+and the installer alike, before any archive is built or extracted.
 
 ### Installation tracks verification, activation, and readback separately
 

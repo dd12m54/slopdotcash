@@ -148,6 +148,9 @@ describe("Keep mail consent tied to the signed-in account", () => {
     await site.click(named("switch", "Activity"));
     await shown(named("switch", "Activity")).toMatchObject({ checked: false });
     await expect.poll(() => site.sql("SELECT enabled FROM notification_email_preferences WHERE github_id = ?", String(users.mae.id))).toEqual([{ enabled: 0 }]);
+
+    await site.open("/inbox#verify-email=zz");
+    await shown({ text: "This email link is invalid.", exact: true }).toMatchObject({ visible: true });
   });
 });
 
@@ -546,7 +549,7 @@ describe("Link a Tangled account to a member", () => {
 
     await signIn(users.ivy.login, "/account");
     await shown(named("heading", "Tangled account", { level: 2 })).toMatchObject({ visible: true });
-    await shown({ text: "Merged pull requests on Charter's Tangled copy count toward Charter's pool once approved. Other projects are not included yet. Linked accounts are listed publicly." }).toMatchObject({ visible: true });
+    await shown({ text: "Merged pull requests on the Tangled copies of Charter and Slop count toward that project's pool once approved. Other projects are not included yet. Linked accounts are listed publicly." }).toMatchObject({ visible: true });
     await shown(linkButton).toMatchObject({ visible: true, disabled: false });
 
     await site.click(linkButton);

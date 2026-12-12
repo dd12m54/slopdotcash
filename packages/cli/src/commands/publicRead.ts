@@ -1,4 +1,5 @@
 const readConcurrency = 4;
+export const maxPublicJsonBytes = 16 * 1024 * 1024;
 const encoder = new TextEncoder();
 
 function declaredByteLength(response: Response): number | undefined {
@@ -11,11 +12,32 @@ function declaredByteLength(response: Response): number | undefined {
 
 export async function readText(origin: string, pathname: string, maxBytes: number): Promise<string> {
   const baseOrigin = new URL(origin).origin;
-  const target = new URL(pathname, baseOrigin);
+  let target = new URL(pathname, baseOrigin);
   if (target.origin !== baseOrigin) {
     throw new Error(`${pathname} escapes origin ${baseOrigin}`);
   }
-  const response = await fetch(target, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(30_000) });
+  const signal = AbortSignal.timeout(30_000);
+  let response: Response;
+  for (let redirects = 0; ; redirects += 1) {
+    response = await fetch(target, { headers: { accept: "application/json" }, signal, redirect: "manual" });
+    if (![301, 302, 303, 307, 308].includes(response.status)) break;
+    const location = response.headers.get("location");
+    await response.body?.cancel().catch(() => undefined);
+    if (location === null) break;
+    let next: URL;
+    try {
+      next = new URL(location, target);
+    } catch {
+      break;
+    }
+    if (next.origin !== baseOrigin) {
+      throw new Error(`${pathname} escapes origin ${baseOrigin}`);
+    }
+    if (redirects >= 5) {
+      throw new Error(`${pathname} redirected too many times`);
+    }
+    target = next;
+  }
   if (!response.ok) {
     await response.body?.cancel().catch(() => undefined);
     throw new Error(`${pathname} answered ${String(response.status)}`);
@@ -58,7 +80,7 @@ export async function readText(origin: string, pathname: string, maxBytes: numbe
   return new TextDecoder("utf-8").decode(joined);
 }
 
-export async function readJson(origin: string, pathname: string, maxBytes = 16 * 1024 * 1024): Promise<unknown> {
+export async function readJson(origin: string, pathname: string, maxBytes = maxPublicJsonBytes): Promise<unknown> {
   return JSON.parse(await readText(origin, pathname, maxBytes)) as unknown;
 }
 

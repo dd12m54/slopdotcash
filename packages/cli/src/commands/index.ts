@@ -3,16 +3,18 @@ import { deployCommand } from "./deploy.ts";
 import { deviceCommand } from "./device.ts";
 import { prGateCommand } from "./prGate.ts";
 import { publishSkillCommand } from "./publishSkill.ts";
+import { reviewFundCommand } from "./reviewFund.ts";
 import { seasonTableCommand } from "./seasonTable.ts";
 import { statusCommand } from "./status.ts";
 import { testFingerprintCommand } from "./testFingerprint.ts";
 import { treasuryReportCommand } from "./treasuryReport.ts";
+import { usdInvoiceCommand } from "./usdInvoice.ts";
 import { verifyLiveCommand } from "./verifyLive.ts";
 
 const emulateCommand = defineCommand({
   name: "emulate",
   summary: "Audit external services, check emulator verification status, capture real API shapes, or verify parity",
-  usage: "pnpm cli emulate <audit|status|capture|verify> [options] [--json]",
+  usage: "pnpm cli emulate <audit|status|capture|verify|start|stop|ps> [options] [--json]",
   flags: {
     manifest: {
       kind: "string",
@@ -24,7 +26,7 @@ const emulateCommand = defineCommand({
     },
     service: {
       kind: "string",
-      description: "Service name for capture or verify",
+      description: "Service name for capture, verify, start, stop or ps",
     },
     url: {
       kind: "string",
@@ -67,6 +69,10 @@ const emulateCommand = defineCommand({
       kind: "string",
       multiple: true,
       description: "Response key to ignore during shape diffing",
+    },
+    timeout: {
+      kind: "string",
+      description: "Readiness or shutdown timeout in milliseconds for start or stop",
     },
   },
   run: async (args, ctx) => (await import("./emulate.ts")).runEmulate(args, ctx),
@@ -129,7 +135,9 @@ export const commands: readonly RegisteredCommand[] = [
   publishSkillCommand,
   testFingerprintCommand,
   prGateCommand,
+  reviewFundCommand,
   treasuryReportCommand,
+  usdInvoiceCommand,
   seasonTableCommand,
   emulateCommand,
   qaCommand,

@@ -152,14 +152,15 @@ pure def lawSubtractionAtMost(a: Amount, b: Amount): bool =
 
 ### Each fee rate is named once
 
-Slop's fee on a new ordinary award from a project pool is named by
+Slop's fee on an ordinary award from a project pool, for a reward month
+through December 2026, is named by
 `ordinaryFeeDivisor`, 50: the ordinary fee divides the gross by it, rounded
 up, so it is the smallest whole base unit at or above the gross times
 `payoutFeeBasisPoints`, 10,000 basis points over the divisor, 200. A rate
 whose divisor does not divide 10,000 exactly breaks
 `lawOrdinaryFeeIsThePayoutRate`. The owner's withdrawal of unused free funds
-is charged `withdrawalFeeBasisPoints`, a rate of its own, also 200. A
-withdrawal computes the ordinary fee, so
+through December 2026 is charged `withdrawalFeeBasisPoints`, a rate of its
+own, also 200. Such a withdrawal computes the ordinary fee, so
 `lawWithdrawalsChargeTheWithdrawalRate` holds only while the two rates are
 equal: a change to one rate cannot decide the other. A monthly pool without a
 vault records `unvaultedPoolFeeBasisPoints`, 100, and an external-prize share
@@ -172,9 +173,10 @@ registry checks and the frontend's proposal, projections and fee previews
 read these names and cite this rule. `historicalFeeDivisor`, 50, and its rate
 `historicalFeeBasisPoints`, 200, are the terms that every award, withdrawal
 and published payment recorded so far was charged and that the deployed
-escrow contracts compute. The legacy floor fee, the October 2026 import and
-the published receipt record read them, never the payout rate, so a change to
-the payout rate does not restate them.
+escrow contracts compute. The legacy floor fee and the October 2026 import
+read them, never the payout rate, so a change to the payout rate does not
+restate them. "The project pool fee follows the reward month" below names the
+rate of a later month, and a published receipt reads the rate of its month.
 
 ```quint
 pure val basisPointsScale = 10000
@@ -217,7 +219,12 @@ The researcher's principal is the whole award and the fee is paid to the
 network fee wallet. Reserved gross minus the fee is exactly the award, so a
 payment of principal and fee spends exactly what was reserved. A recorded
 gross and fee form a `sponsoredSplit` when the fee is the fee on top of what
-is left after it, and that is a positive award.
+is left after it, and that is a positive award. Because `sponsoredReservedAmount`
+is strictly increasing on positive awards and `basisPointsScale` is smaller than
+`basisPointsScale + securityFeeOnTopBasisPoints`, integer division of
+`gross * basisPointsScale` by `basisPointsScale + securityFeeOnTopBasisPoints`
+recovers the exact award `sponsoredPrincipalAmount(gross)` whenever `gross` is
+a reachable sponsored reservation (`sponsoredSplitPossible(gross)`).
 
 ```quint
 pure def securityFeeOnTop(scalarAward: int): int =
@@ -246,6 +253,20 @@ pure def sponsoredSplit(gross: Amount, fee: Amount): bool =
     and equalAmounts(fee, securityFeeOnTopAmount(subtractAmounts(gross, fee)))
 pure def lawSponsoredSplitHolds(a: Amount): bool = (validAmount(a) and positiveAmount(a)) implies
   sponsoredSplit(sponsoredReservedAmount(a), securityFeeOnTopAmount(a))
+pure def sponsoredPrincipalAmount(gross: Amount): Amount =
+  divideAmounts(multiplyAmounts(gross, smallAmount(basisPointsScale)),
+    smallAmount(basisPointsScale + securityFeeOnTopBasisPoints)).quotient
+pure def sponsoredFeeFromGross(gross: Amount): Amount = securityFeeOnTopAmount(sponsoredPrincipalAmount(gross))
+pure def sponsoredSplitPossible(gross: Amount): bool =
+  validAmount(gross) and positiveAmount(sponsoredPrincipalAmount(gross))
+    and equalAmounts(sponsoredReservedAmount(sponsoredPrincipalAmount(gross)), gross)
+pure def lawSponsoredPrincipalInverse(a: Amount): bool = (validAmount(a) and positiveAmount(a)) implies
+  equalAmounts(sponsoredPrincipalAmount(sponsoredReservedAmount(a)), a)
+    and sponsoredSplitPossible(sponsoredReservedAmount(a))
+pure def lawFullSponsoredGrossConservation(gross: Amount): bool = sponsoredSplitPossible(gross) implies
+  validAmount(sponsoredPrincipalAmount(gross)) and validAmount(sponsoredFeeFromGross(gross))
+    and equalAmounts(addAmounts(sponsoredPrincipalAmount(gross), sponsoredFeeFromGross(gross)), gross)
+    and sponsoredSplit(gross, sponsoredFeeFromGross(gross))
 ```
 
 ### Contract amounts stay inside the unsigned integer range of their network
@@ -378,10 +399,53 @@ pure def lawFullPrivateConservation(a: Amount): bool = privateSplitPossible(a) i
   equalAmounts(addAmounts(privateFeeAmount(a), privateResearcherAmount(a)), a)
 ```
 
+### The project pool fee follows the reward month: 2% through December 2026 and 10% from January 2027
+
+Owner decision, 6 December 2026: every project pool pays Slop 10% from
+reward month 2027-01, an award already committed and a payout already stored
+keep their fee, and the withdrawal fee follows. `poolFeeRaisedFrom`, 202701,
+is the first month at the new rate. The fee of an award is
+`poolFeeAmount` of the reward month that earned it, never of the day it is
+committed, read or paid, so a month of 2026 pays 2% however late it settles.
+A withdrawal of free funds from a project pool's vault has no reward month; it
+pays the fee of the UTC month of the block that executes it. An award whose reward
+month is not recorded pays the earlier fee. Both fees round up to a whole base unit, and
+neither exceeds the gross. A private bounty vault, a prize vault and an
+external-prize share keep their own rates. The fee terms that a registered
+manifest records state the rate at registration; they do not set the rate of
+a later month.
+
+```quint
+pure val poolFeeRaisedFrom = 202701
+pure val raisedFeeDivisor = 10
+pure def poolFeeDivisor(month: int): int = if (month >= poolFeeRaisedFrom) raisedFeeDivisor else ordinaryFeeDivisor
+pure def poolFeeBasisPoints(month: int): int = basisPointsScale / poolFeeDivisor(month)
+pure def raisedFeeAmount(gross: Amount): Amount =
+  val divided = divideAmounts(gross, List(raisedFeeDivisor))
+  if (positiveAmount(divided.remainder)) addAmounts(divided.quotient, List(1)) else divided.quotient
+pure def poolFeeAmount(month: int, gross: Amount): Amount =
+  if (month >= poolFeeRaisedFrom) raisedFeeAmount(gross) else ordinaryFeeAmount(gross)
+pure def poolNetAmount(month: int, gross: Amount): Amount = subtractAmounts(gross, poolFeeAmount(month, gross))
+pure def lawPoolFeeRate(month: int): bool = poolFeeBasisPoints(month) * poolFeeDivisor(month) == basisPointsScale
+  and poolFeeBasisPoints(month) == (if (month < poolFeeRaisedFrom) payoutFeeBasisPoints else 1000)
+pure def lawEarlierMonthsKeepTheOrdinaryFee(month: int, a: Amount): bool = month < poolFeeRaisedFrom implies
+  poolFeeAmount(month, a) == ordinaryFeeAmount(a) and poolNetAmount(month, a) == ordinaryNetAmount(a)
+pure def lawLaterMonthsPayTheRaisedFee(month: int, a: Amount): bool = month >= poolFeeRaisedFrom implies
+  poolFeeAmount(month, a) == raisedFeeAmount(a) and poolNetAmount(month, a) == subtractAmounts(a, raisedFeeAmount(a))
+pure def lawPoolAmountsValid(month: int, a: Amount): bool =
+  validAmount(a) implies validAmount(poolFeeAmount(month, a)) and validAmount(poolNetAmount(month, a))
+pure def lawPoolConservation(month: int, a: Amount): bool = validAmount(a) implies
+  equalAmounts(addAmounts(poolFeeAmount(month, a), poolNetAmount(month, a)), a)
+pure def lawRaisedFeeRoundsUp(a: Amount): bool =
+  val charged = multiplyAmounts(raisedFeeAmount(a), List(raisedFeeDivisor))
+  validAmount(a) implies compareAmounts(a, charged) <= 0
+    and compareAmounts(charged, addAmounts(a, List(raisedFeeDivisor))) < 0
+```
+
 ### The legacy floor fee is exactly one base unit below the ordinary fee when 50 does not divide the gross, and equal to it otherwise
 
 New fee computation always rounds up: every new obligation, withdrawal,
-frozen monthly award and attestation snapshot uses `ordinaryFeeAmount`.
+frozen monthly award and attestation snapshot uses `poolFeeAmount`.
 A vault deployed before fees rounded up holds awards and withdrawals whose
 fee is `floor(gross / 50)`; the deployed contract keeps them
 ([EVM escrow](../contracts/evmEscrow.md)), and historical v1 records retain
@@ -448,8 +512,9 @@ pure val expectedProgramValues = Set("", "a", "b")
 pure val factorValues = Set(0, 1, 2)
 pure val scalarGrossValues = Set(0, 1, 2, 49, 50, 51)
 pure val scalarAwardValues = Set(0, 1, 6, 7, 100, 10000)
-pure val grossValues = Set(List(0), List(1), List(4), List(50), List(0, 1))
+pure val grossValues = Set(List(0), List(1), List(2), List(4), List(50), List(115), List(0, 1))
 pure val mintBytesValues = Set(0, 1, 2)
+pure val monthValues = Set(0, 202612, 202701, 202801)
 pure val nValues = Set(0, 1, 2)
 pure val networkValues = Set("", "a", "b")
 pure val programValues = Set("", "a", "b")
