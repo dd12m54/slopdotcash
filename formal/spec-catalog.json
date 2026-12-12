@@ -17663,18 +17663,18 @@
     },
     {
       "path": "spec/operations/dailyCollection.md",
-      "sha256": "66921ae3255f457dd564929b58e9b8604da61d89625366b0d89e5d9da3b9de35",
+      "sha256": "6078ec946a199937906f6aed05a9012c1cc43e236f798d0d1455cc3a947a4906",
       "module": "operations__dailyCollection",
       "stories": [
         {
           "heading": "Story: Keep published contribution data fresh without a person watching it",
-          "line": 31
+          "line": 34
         }
       ],
       "rules": [
         {
           "heading": "Story: Keep published contribution data fresh without a person watching it / A daily tick starts one fresh collection only when none runs",
-          "line": 37,
+          "line": 40,
           "definitions": [
             "DailyCollection",
             "initial",
@@ -17690,7 +17690,7 @@
         },
         {
           "heading": "Story: Keep published contribution data fresh without a person watching it / A release that publishes retained data is not a running collection",
-          "line": 83,
+          "line": 86,
           "definitions": [
             "releaseCollecting",
             "lawPublishingReleaseIsNotCollecting",
@@ -17699,7 +17699,7 @@
         },
         {
           "heading": "Story: Keep published contribution data fresh without a person watching it / A superseded collection is published by a retained-data release at most three times and never replaces newer data",
-          "line": 100,
+          "line": 103,
           "definitions": [
             "maxPublishAttempts",
             "failedJobReruns",
@@ -17720,7 +17720,7 @@
         },
         {
           "heading": "Story: Keep published contribution data fresh without a person watching it / A failed collection with a checkpoint is resumed once, never a resume of a resume",
-          "line": 156,
+          "line": 159,
           "definitions": [
             "resumeQuietMinutes",
             "resumePollMinutes",
@@ -17734,7 +17734,7 @@
         },
         {
           "heading": "Story: Keep published contribution data fresh without a person watching it / A failed collection that cannot be resumed starts afresh, at most twice a UTC day",
-          "line": 182,
+          "line": 185,
           "definitions": [
             "maxFreshStartsPerDay",
             "freshStartAllowed",
@@ -17748,7 +17748,7 @@
         },
         {
           "heading": "Story: Keep published contribution data fresh without a person watching it / A follow-up acts only on a completed trusted main release, and publishes before it resumes or starts afresh",
-          "line": 218,
+          "line": 221,
           "definitions": [
             "FollowedRun",
             "ReleaseRead",
@@ -17763,7 +17763,7 @@
         },
         {
           "heading": "Story: Keep published contribution data fresh without a person watching it / A collection its own release lost after it finished counts as failed",
-          "line": 258,
+          "line": 261,
           "definitions": [
             "collectionFailedBy",
             "lawLostCollectionIsCollectedAgain",
@@ -17772,7 +17772,7 @@
         },
         {
           "heading": "Story: Keep published contribution data fresh without a person watching it / A dispatched collection defers the retained-copy check only once the month's closing data is imported",
-          "line": 279,
+          "line": 282,
           "definitions": [
             "monthEndGuardMillis",
             "catchUpWeekday",
@@ -17786,7 +17786,7 @@
         },
         {
           "heading": "Story: Keep published contribution data fresh without a person watching it / Live data older than 48 hours fails the daily run",
-          "line": 317,
+          "line": 320,
           "definitions": [
             "staleLiveMillis",
             "liveDataStale",
@@ -17796,7 +17796,7 @@
         },
         {
           "heading": "Story: Keep published contribution data fresh without a person watching it / Simulation samples cover trusted and untrusted runs and the stale boundary",
-          "line": 332,
+          "line": 335,
           "definitions": [
             "trustedRun",
             "followedValues",
@@ -17825,7 +17825,7 @@
         },
         {
           "target": "../points/retainedFreshness.md",
-          "line": 107
+          "line": 110
         }
       ]
     },
