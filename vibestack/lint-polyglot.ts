@@ -1557,7 +1557,7 @@ function lintSolidityOwner(ownerDir: string): PolyglotLintResult {
       report("solidity/suicide", match.index, "suicide is forbidden in src/");
     }
     const delegateIndexes = new Set<number>();
-    for (const match of code.matchAll(/\.\s*(?:delegatecall|callcode)\s*\(/g)) {
+    for (const match of code.matchAll(/\.\s*(?:delegatecall|callcode)\s*(?:\{(?:[^{}]|\{[^{}]*\})*\}\s*)?\(/g)) {
       delegateIndexes.add(match.index + match[0].search(/delegatecall|callcode/));
     }
     for (const assembly of code.matchAll(/\bassembly\b/g)) {
