@@ -90,28 +90,54 @@ export function resolveUserCargoFmtArgs(ownerDir: string, ownerManifest: string)
 
 export function ensureClippyConfDir(root: string, ownerDir: string): string | undefined {
   let userContent = "";
-  for (const name of ["clippy.toml", ".clippy.toml"]) {
-    const candidate = path.join(ownerDir, name);
-    if (fs.existsSync(candidate)) {
+  const rootDir = path.resolve(root);
+  for (let dir = path.resolve(ownerDir); ; dir = path.dirname(dir)) {
+    let found = false;
+    for (const name of [".clippy.toml", "clippy.toml"]) {
+      const candidate = path.join(dir, name);
+      if (!fs.statSync(candidate, { throwIfNoEntry: false })?.isFile()) continue;
       try {
         userContent = fs.readFileSync(candidate, "utf8");
       } catch {
         return undefined;
       }
+      found = true;
       break;
     }
+    const withinRoot = dir === rootDir || dir.startsWith(`${rootDir}${path.sep}`);
+    if (found || !withinRoot || dir === rootDir || path.dirname(dir) === dir) break;
   }
-  for (const key of CLIPPY_TEST_ALLOW_KEYS) {
-    if (new RegExp(`^\\s*${key}\\s*=\\s*false\\b`, "m").test(userContent)) {
-      return undefined;
+  const lines = userContent.split("\n");
+  const headerAt = lines.findIndex((line) =>
+    /^\s*\[\[?[A-Za-z0-9_."'-]+(?:\s*\.\s*[A-Za-z0-9_."'-]+)*\s*\]\]?\s*(?:#.*)?\r?$/.test(line));
+  const present = new Map<string, boolean>();
+  let triple: string | undefined;
+  for (const line of headerAt === -1 ? lines : lines.slice(0, headerAt)) {
+    if (triple !== undefined) {
+      if (line.includes(triple)) triple = undefined;
+      continue;
     }
+    for (const key of CLIPPY_TEST_ALLOW_KEYS) {
+      const match = new RegExp(`^\\s*(?:"${key}"|'${key}'|${key})\\s*=\\s*(false\\b)?`).exec(line);
+      if (match) present.set(key, match[1] !== undefined);
+    }
+    triple = ['"""', "'''"].find((delim) => line.split(delim).length % 2 === 0);
   }
+  if ([...present.values()].some(Boolean)) return undefined;
   const missingLines = CLIPPY_TEST_ALLOW_KEYS
-    .filter((key) => !new RegExp(`^\\s*${key}\\s*=`, "m").test(userContent))
+    .filter((key) => !present.has(key))
     .map((key) => `${key} = true`);
-  const merged = userContent
-    ? `${userContent.trimEnd()}\n${missingLines.length ? `${missingLines.join("\n")}\n` : ""}`
-    : `${missingLines.join("\n")}\n`;
+  let merged: string;
+  if (headerAt === -1) {
+    merged = userContent
+      ? `${userContent.trimEnd()}\n${missingLines.length ? `${missingLines.join("\n")}\n` : ""}`
+      : `${missingLines.join("\n")}\n`;
+  } else if (missingLines.length === 0) {
+    merged = userContent;
+  } else {
+    merged = [...lines.slice(0, headerAt), ...missingLines, ...lines.slice(headerAt)].join("\n");
+    if (!merged.endsWith("\n")) merged += "\n";
+  }
   const confDir = path.join(cacheDirectory(root), "clippy");
   const confFile = path.join(confDir, "clippy.toml");
   const existing = fs.existsSync(confFile) ? fs.readFileSync(confFile, "utf8") : undefined;

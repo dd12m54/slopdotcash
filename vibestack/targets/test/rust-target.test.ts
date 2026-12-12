@@ -974,4 +974,54 @@ fn parity_runtime_and_conformance() {
       process.env.PATH = origPath;
     }
   }, 90_000);
+
+  it("finds the user's clippy config the way clippy does and merges allow keys at the top level", () => {
+    const merged = (root: string, ownerDir: string): string | undefined => {
+      const confDir = ensureClippyConfDir(root, ownerDir);
+      return confDir === undefined ? undefined : fs.readFileSync(path.join(confDir, "clippy.toml"), "utf8");
+    };
+    const scenario = (files: Record<string, string>, ownerRel = ""): string | undefined => {
+      const root = makeTempDir("vs-rust-clippy-");
+      for (const [rel, content] of Object.entries(files)) {
+        const file = path.join(root, rel);
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, content, "utf8");
+      }
+      return merged(root, path.join(root, ownerRel));
+    };
+
+    const fromRoot = scenario(
+      { "clippy.toml": 'msrv = "1.80"\ndisallowed-methods = [{ path = "std::process::exit" }]\n' },
+      "crates/app",
+    );
+    expect(fromRoot).toContain('msrv = "1.80"');
+    expect(fromRoot).toContain("std::process::exit");
+    expect(fromRoot).toContain("allow-unwrap-in-tests = true");
+
+    const dotfile = scenario({ ".clippy.toml": 'msrv = "1.80"\n', "clippy.toml": 'msrv = "1.70"\n' });
+    expect(dotfile).toContain('msrv = "1.80"');
+    expect(dotfile).not.toContain('msrv = "1.70"');
+
+    const quoted = scenario({ "clippy.toml": '"allow-unwrap-in-tests" = true\n' });
+    expect(quoted?.split("allow-unwrap-in-tests").length).toBe(2);
+    expect(quoted).toContain("allow-expect-in-tests = true");
+
+    expect(scenario({ "clippy.toml": "'allow-expect-in-tests' = false\n" })).toBeUndefined();
+    expect(scenario({ "clippy.toml": "allow-panic-in-tests = false\n" })).toBeUndefined();
+
+    const trailingTable = scenario({
+      "clippy.toml": 'msrv = "1.80"\n\n[[disallowed-methods]]\npath = "std::process::exit"\n',
+    });
+    expect(trailingTable?.indexOf("allow-unwrap-in-tests = true"))
+      .toBeLessThan(trailingTable?.indexOf("[[disallowed-methods]]") ?? -1);
+    expect(trailingTable).toContain('path = "std::process::exit"');
+
+    const commented = scenario({ "clippy.toml": "# allow-unwrap-in-tests = false\n" });
+    expect(commented).toContain("allow-unwrap-in-tests = true");
+
+    const root = makeTempDir("vs-rust-clippy-");
+    fs.mkdirSync(path.join(root, "crates/app/clippy.toml"), { recursive: true });
+    fs.writeFileSync(path.join(root, "clippy.toml"), 'msrv = "1.80"\n', "utf8");
+    expect(merged(root, path.join(root, "crates/app"))).toContain('msrv = "1.80"');
+  });
 });
