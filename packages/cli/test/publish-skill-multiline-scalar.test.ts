@@ -66,6 +66,20 @@ describe("publish-skill multiline YAML frontmatter scalars", () => {
       },
       {
         content:
+          '---\nname: slop-contributor\ndescription: "Contribute to a project\n  through slop.cash #1 tool."\n---\n\n# Slop\n',
+        description: "Contribute to a project through slop.cash #1 tool.",
+        author: null,
+        version: null,
+      },
+      {
+        content:
+          "---\nname: slop-contributor\ndescription: 'Contribute to a project\n  through slop.cash #1 tool.'\n---\n\n# Slop\n",
+        description: "Contribute to a project through slop.cash #1 tool.",
+        author: null,
+        version: null,
+      },
+      {
+        content:
           '---\nname: slop-contributor\ndescription: >\n  First para\n\n  Second para\nmetadata:\n  author: >-\n    Jane\n    Doe\n  version: "1"\n---\n\n# Slop\n',
         description: "First para\nSecond para",
         author: "Jane Doe",
@@ -128,6 +142,31 @@ describe("publish-skill multiline YAML frontmatter scalars", () => {
       expect(rec.out()).toContain("Unexpected indented frontmatter line: stray indented");
     } finally {
       fs.rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  test("rejects a plain scalar containing mapping syntax the YAML validator refuses", async () => {
+    const cases = [
+      "---\nname: slop-contributor\ndescription: Contribute to a project\n  through: slop.cash\n---\n",
+      "---\nname: slop-contributor\ndescription: Contribute: to a project\n---\n",
+    ];
+    for (const content of cases) {
+      const scratch = makeSkillRepo(content);
+      try {
+        const rec = createRecorder();
+        expect(
+          await runCli({
+            argv: ["publish-skill", "validate", "--skill", "slop-contributor", "--json"],
+            commands,
+            rootDir: scratch,
+            cwd: scratch,
+            io: rec.io,
+          }),
+        ).toBe(1);
+        expect(rec.out()).toContain("Invalid frontmatter value for");
+      } finally {
+        fs.rmSync(scratch, { recursive: true, force: true });
+      }
     }
   });
 });

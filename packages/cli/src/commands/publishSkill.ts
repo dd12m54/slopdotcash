@@ -200,7 +200,8 @@ function parseScalar(raw: string): string | undefined {
     if (match?.[1] === undefined) return undefined;
     return match[1].replaceAll("''", "'");
   }
-  return trimmed.replace(/\s+#.*$/u, "").trim();
+  const plain = trimmed.replace(/\s+#.*$/u, "").trim();
+  return /:(?:\s|$)/u.test(plain) ? undefined : plain;
 }
 
 interface ScalarRead {
@@ -286,11 +287,12 @@ function readScalarValue(lines: ReadonlyArray<string>, start: number, keyIndent:
       continue;
     }
     if (indentOf(line) <= keyIndent || line.trimStart().startsWith("#")) break;
-    continuation.push(line.trim().replace(/\s+#.*$/u, ""));
+    continuation.push(quoted ? line.trim() : line.trim().replace(/\s+#.*$/u, ""));
     next += 1;
   }
   if (continuation.length === 0) return { value: first, next: start };
   if (quoted) return { value: parseScalar(foldLines([trimmed, ...continuation])), next };
+  if (continuation.some((line) => /:(?:\s|$)/u.test(line))) return { value: undefined, next };
   return { value: foldLines([first ?? "", ...continuation]), next };
 }
 
