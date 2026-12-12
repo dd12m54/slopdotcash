@@ -7327,7 +7327,7 @@
     },
     {
       "path": "spec/contributor/installation.md",
-      "sha256": "a24210ec1255e2f26dc83c12f7eac9f4e8b8028ccfcf9b3993e9c441a278cde5",
+      "sha256": "dacb40dcff42c6aa66b3ca6a5e763b2b23dc902b6db9d1b06ac66d2336f47a45",
       "module": "contributor__installation",
       "stories": [
         {
@@ -7338,7 +7338,7 @@
       "rules": [
         {
           "heading": "Story: Install, update, and roll back a verified project skill / Installation tracks verification, activation, and readback separately",
-          "line": 24,
+          "line": 27,
           "definitions": [
             "Version",
             "InstallPhase",
@@ -7358,7 +7358,7 @@
         },
         {
           "heading": "Story: Install, update, and roll back a verified project skill / A living process acquires the lock before staging an admitted revision",
-          "line": 65,
+          "line": 68,
           "definitions": [
             "retainedVersion",
             "installableHere",
@@ -7371,7 +7371,7 @@
         },
         {
           "heading": "Story: Install, update, and roll back a verified project skill / Staged bytes are inspected for malicious code and prompt injection before verification",
-          "line": 104,
+          "line": 107,
           "definitions": [
             "canInspectRisk",
             "inspectRisk",
@@ -7382,7 +7382,7 @@
         },
         {
           "heading": "Story: Install, update, and roll back a verified project skill / An exact unchanged release keeps the installed identity",
-          "line": 138,
+          "line": 141,
           "definitions": [
             "canVerify",
             "verify",
@@ -7398,7 +7398,7 @@
         },
         {
           "heading": "Story: Install, update, and roll back a verified project skill / Atomic publication keeps the committed target through cleanup and readback failure",
-          "line": 174,
+          "line": 177,
           "definitions": [
             "canPrepareLink",
             "prepareLink",
@@ -7414,7 +7414,7 @@
         },
         {
           "heading": "Story: Install, update, and roll back a verified project skill / Finish reports its first failure and leaves unrelated attempt artifacts alone",
-          "line": 205,
+          "line": 208,
           "definitions": [
             "canCleanup",
             "cleanup",
@@ -7430,7 +7430,7 @@
         },
         {
           "heading": "Story: Install, update, and roll back a verified project skill / Local authorization uses only the verified installed files",
-          "line": 233,
+          "line": 236,
           "definitions": [
             "canAuthorizeLocal",
             "authorizeLocal",
@@ -7463,7 +7463,7 @@
         },
         {
           "heading": "Story: Install, update, and roll back a verified project skill / Every installation attempt eventually releases its lock",
-          "line": 297,
+          "line": 300,
           "definitions": [
             "leadsToLockReleased",
             "fair_recordFailure",
@@ -7475,7 +7475,7 @@
         },
         {
           "heading": "Story: Install, update, and roll back a verified project skill / Simulation samples cover admitted and refused reads, both projects and a flagged view",
-          "line": 314,
+          "line": 317,
           "definitions": [
             "v1",
             "versionValues",
@@ -7509,11 +7509,11 @@
         },
         {
           "target": "./skillAuthority.md",
-          "line": 73
+          "line": 76
         },
         {
           "target": "./localReceipt.md",
-          "line": 242
+          "line": 245
         }
       ]
     },
