@@ -178,10 +178,30 @@ vault with a program ID, project account and network domain (otherwise
 transaction whose blockhash stays valid for 150 blocks after the finalized
 height. The first authority signature fixes the transaction identity; a
 repeated prepare of a live generation returns the same bytes and changes
-nothing. Completion rechecks the same evidence and only fills the wallet's
-slot of that exact transaction, compare-and-set on its generation; a second
+nothing. The wallet signs first: the prepare answer carries the transaction
+with the authority slot empty and the authority signature beside it, so the
+wallet can simulate and sign a transaction no other signature has touched
+(operator decision, 9 December 2026, after Phantom's review: a wallet that
+receives another signature first may warn that the site could be
+malicious). The transaction sets its own compute unit limit and price
+before the binding instruction, so a wallet that adds priority fee
+instructions to an unsigned transaction leaves it unchanged and its
+signature covers the prepared message (operator decision, 10 December
+2026). Completion rechecks the same evidence, accepts the wallet's
+signature over exactly that message, puts the kept authority signature back
+and only fills the wallet's slot of that exact transaction, compare-and-set
+on its generation; Ed25519 signatures are deterministic, so the
+transaction identity is the same whichever key signs first; a second
 completion of the same generation is refused and the first full transaction
-is kept. A generation whose claim was replaced cannot complete; it stays
+is kept. An ordinary obligation whose binding the attester reports as sent,
+by an accepted completion or by a prepare that returns no transaction to
+sign, is recorded with that transaction and the time; a prepare that
+returns a transaction to sign removes the record. Payouts shows the
+reserved award as authorized and pending for fifteen minutes after that
+time, and offers authorization again afterwards. The record is display
+only: it never changes an attempt, the outbox or the award, and failing to
+write it never fails the request (operator decision, 11 December 2026). A
+generation whose claim was replaced cannot complete; it stays
 live until it expires. Only the scanner expires it, while the obligation is
 still reserved: by a finalized height past the generation's last valid
 height, or by its transaction's failure at finality when no binding for its
@@ -197,6 +217,14 @@ signer's and settlement's.
 A private security settlement uses the security attester. Every request by
 the case's reporter for it, prepare, complete or refused, first appends a
 reporter `write` row to that case's access log.
+
+An obligation whose vault is a registered Solana prize of the `slop-prize`
+program uses that program's own prize attester, never the escrow attester,
+and a private case never reaches it; the prize attester half-signs the
+program's `bind_wallet` only while its key is the live Config identity
+authority, the program is not frozen and the expected version is the binding
+account's latest, and the escrow attester refuses a prize as the prize
+attester refuses an escrow vault.
 
 ```quint
 pure val absentPayment: PaymentEvidence = { obligation: 0, owner: "", network: "", vault: "", reserved: false,
