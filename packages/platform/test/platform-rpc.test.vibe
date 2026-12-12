@@ -155,3 +155,49 @@ it.effect('jsonRpc scrubs query secrets, standalone paths, userinfo credentials,
     },
   ))
 })
+
+it.effect('jsonRpc reads a Retry-After HTTP-date as the stated delay, in every HTTP-date form (spec/settlement/keeperRpc.md, "The scheduled Solana keeper may repeat one read on the same endpoint per tick after an HTTP 429 with a usable Retry-After delay that fits the remaining time")', () => effect {
+  const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+  const longWeekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+  const pad = (value: number) => String(value).padStart(2, "0")
+  const forms = (at: Date) => {
+    const day = pad(at.getUTCDate())
+    const month = months[at.getUTCMonth()]
+    const time = `${pad(at.getUTCHours())}:${pad(at.getUTCMinutes())}:${pad(at.getUTCSeconds())}`
+    return [
+      `${weekdays[at.getUTCDay()]}, ${day} ${month} ${at.getUTCFullYear()} ${time} GMT`,
+      `${longWeekdays[at.getUTCDay()]}, ${day}-${month}-${pad(at.getUTCFullYear() % 100)} ${time} GMT`,
+      `${weekdays[at.getUTCDay()]} ${month} ${String(at.getUTCDate()).padStart(2, " ")} ${time} ${at.getUTCFullYear()}`,
+    ]
+  }
+  effect function retryAfterMs(header: string) {
+    const http = Layer.succeed(HttpClient.HttpClient, HttpClient.make((request) =>
+      succeed(HttpClientResponse.fromWeb(request, rpcResponse({ error: "rate limited" }, 429, { "retry-after": header }))),
+    ))
+    provide http {
+      const rpc = try jsonRpc({ urls: Redacted.make(["https://rpc.example.com"]), timeoutMs: 5_000, maxBytes: 1024 * 1024 })
+      return rpc.call("eth_blockNumber", [], Schema.String) catch (error) => (error instanceof RpcUnavailable ? error.retryAfterMs : undefined)
+    }
+  }
+  const future = new Date(Date.now() + 90_000)
+  const dated = [
+    try retryAfterMs(forms(future)[0]!),
+    try retryAfterMs(forms(future)[1]!),
+    try retryAfterMs(forms(future)[2]!),
+  ]
+  const past = try retryAfterMs(forms(new Date(Date.now() - 60_000))[0]!)
+  const seconds = try retryAfterMs("90")
+  const iso = try retryAfterMs(new Date(Date.now() + 90_000).toISOString())
+  const impossible = try retryAfterMs("Sat, 30 Feb 2026 12:01:30 GMT")
+  try Effect.try(() => assert.deepStrictEqual(
+    {
+      dated: dated.map((millis) => millis !== undefined && millis > 80_000 && millis <= 90_000),
+      past,
+      seconds,
+      iso,
+      impossible,
+    },
+    { dated: [true, true, true], past: 0, seconds: 90_000, iso: undefined, impossible: undefined },
+  ))
+})

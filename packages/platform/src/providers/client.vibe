@@ -2,6 +2,7 @@
 import * as Hex from "effect/encoding/Hex"
 import { boundedBytes } from "../browser.vibe"
 import { utf8 } from "../crypto.vibe"
+import { retryAfterMillis } from "../times.ts"
 import { messagesAnswer, messagesExchange, messagesRequest, recordOf, spendResetAt } from "./anthropic.vibe"
 import { responsesAnswer, responsesExchange, responsesRequest } from "./openai.vibe"
 import { orbioBase, orbioCost } from "./orbio.vibe"
@@ -169,8 +170,8 @@ function truncatedBy(endpoint: Endpoint, headers: Headers, body: unknown) {
 }
 
 function retryAfter(headers: Headers) {
-  const value = headers["retry-after"]
-  return value !== undefined && /^\d{1,9}$/u.test(value) ? Number(value) : undefined
+  const millis = retryAfterMillis(headers["retry-after"])
+  return millis === undefined ? undefined : Math.ceil(millis / 1_000)
 }
 
 const tooLong = /prompt is too long|exceeds? (?:the )?context|context (?:length|window|limit)|too many (?:input )?tokens/iu

@@ -1,5 +1,6 @@
 // spec/settlement/evmScan.md, "A run first authenticates the RPC chain, including for an empty page"; spec/settlement/signer.md, "A bind transaction retires only after its revert is finalized at the canonical block"
 import { BodyTooLarge, BodyUnreadable, boundedBytes } from "../browser.vibe"
+import { retryAfterMillis } from "../times.ts"
 
 export error RpcUnavailable { method: string; endpoint: number; message: string; httpStatus?: number; retryAfterMs?: number }
 export error RpcMalformed { method: string; issue: string }
@@ -87,11 +88,6 @@ export const JsonRpcSchedule = Context.Reference<JsonRpcSchedule>("platform/chai
 const Envelope = Schema.Struct({ id: Schema.Unknown, result: Schema.optionalKey(Schema.Unknown), error: Schema.optionalKey(Schema.Unknown) })
 
 const WireError = Schema.Struct({ code: Schema.Number, message: Schema.String, data: Schema.optionalKey(Schema.Unknown) })
-
-function retryAfterMillis(header: string | undefined) {
-  const value = header?.trim() ?? ""
-  return /^\d{1,9}$/u.test(value) ? Number(value) * 1_000 : undefined
-}
 
 effect function request(client: HttpClient.HttpClient, url: string, endpoint: number, method: string, params: ReadonlyArray<unknown>, options: JsonRpcOptions, urls: ReadonlyArray<string>) {
   const unavailable = (message: string, httpStatus?: number, retryAfterMs?: number) => new RpcUnavailable({
