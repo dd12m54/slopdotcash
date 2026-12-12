@@ -192,7 +192,7 @@ it.effect('jsonRpc reads a Retry-After HTTP-date as the stated delay, in every H
   const impossible = try retryAfterMs("Sat, 30 Feb 2026 12:01:30 GMT")
   try Effect.try(() => assert.deepStrictEqual(
     {
-      dated: dated.map((millis) => millis !== undefined && millis > 80_000 && millis <= 90_000),
+      dated: dated.map((millis) => typeof millis === "number" && millis > 80_000 && millis <= 90_000),
       past,
       seconds,
       iso,
