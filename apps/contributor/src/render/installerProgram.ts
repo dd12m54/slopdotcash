@@ -97,6 +97,12 @@ def canonical_relative_path(value, context):
         or path.as_posix() != value
         or any(part in ("", ".", "..") for part in path.parts)
         or any(len(part.encode("utf-8")) > 255 for part in path.parts)
+        or any(
+            part.endswith((".", " "))
+            or re.search(r'[<>:"|?*]', part)
+            or re.fullmatch(r"(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])", part.split(".")[0].rstrip(" ."), re.IGNORECASE)
+            for part in path.parts
+        )
         or unicodedata.normalize("NFC", value) != value
     ):
         raise ValueError(f"{context} is not canonical")
