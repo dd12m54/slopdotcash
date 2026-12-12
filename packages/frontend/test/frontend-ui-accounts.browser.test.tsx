@@ -61,6 +61,7 @@ describe("Resume an authorized destination after signing in", () => {
 
   // spec/frontend/composition.md, "Sign-in keeps only a safe same-origin return destination"
   it("a return destination off this origin is never followed", async () => {
+    await site.allow("^404 GET /data/points-summary\\.json$", "^console Failed to load resource: the server responded with a status of 404");
     await site.github(users.ada.login);
     await site.open(`/login?next=${encodeURIComponent("https://example.org/account")}`);
     await site.click(named("button", "Continue with GitHub"));
@@ -148,6 +149,9 @@ describe("Keep mail consent tied to the signed-in account", () => {
     await site.click(named("switch", "Activity"));
     await shown(named("switch", "Activity")).toMatchObject({ checked: false });
     await expect.poll(() => site.sql("SELECT enabled FROM notification_email_preferences WHERE github_id = ?", String(users.mae.id))).toEqual([{ enabled: 0 }]);
+
+    await site.open("/inbox#verify-email=zz");
+    await shown({ text: "This email link is invalid.", exact: true }).toMatchObject({ visible: true });
   });
 });
 
@@ -489,6 +493,7 @@ describe("Start and complete a GitHub sign-in flow", () => {
 
 // spec/frontend/projections.md, "Interface capability requirements survive responsive and accessibility modes"
 describe("Interface capability requirements survive responsive", () => {
+  // spec/frontend/presentation.md, "Each notice kind belongs to one of three Inbox categories"
   it("at 320 px, with reduced motion and 200% text, every", async () => {
     await site.wallets({ evm: { name: "Anvil Wallet" } });
     await site.open("/account");
@@ -528,6 +533,16 @@ describe("Interface capability requirements survive responsive", () => {
     await site.enlarge(named("main"));
     await accessible();
     await site.restore();
+
+    const heldAt = new Date().toISOString();
+    await site.sql("INSERT INTO notifications(event_key,recipient_github_id,kind,subject,action_path,source_at,created_at) VALUES(?,?,'payout_held','vault-kit','/earnings',?,?)", `payout-held:reflow:${heldAt}`, String(users.lea.id), heldAt, heldAt);
+    await site.open("/inbox");
+    await shown(named("radio", "Reviews")).toMatchObject({ visible: true });
+    await accessible();
+    await site.enlarge(named("main"));
+    await accessible();
+    await shown(named("radio", "Reviews")).toMatchObject({ visible: true });
+    await site.restore();
   });
 });
 
@@ -546,7 +561,7 @@ describe("Link a Tangled account to a member", () => {
 
     await signIn(users.ivy.login, "/account");
     await shown(named("heading", "Tangled account", { level: 2 })).toMatchObject({ visible: true });
-    await shown({ text: "Merged pull requests on Charter's Tangled copy count toward Charter's pool once approved. Other projects are not included yet. Linked accounts are listed publicly." }).toMatchObject({ visible: true });
+    await shown({ text: "Merged pull requests on the Tangled copies of Charter and Slop count toward that project's pool once approved. Other projects are not included yet. Linked accounts are listed publicly." }).toMatchObject({ visible: true });
     await shown(linkButton).toMatchObject({ visible: true, disabled: false });
 
     await site.click(linkButton);
