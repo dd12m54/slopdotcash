@@ -1,7 +1,7 @@
-// spec/settlement/vaultSnapshots.md, "Only a reviewed registry binding can obtain totals"; spec/settlement/evmScan.md, "A reviewed deployment record fixes the chain, page size and origin"; spec/settlement/money.md, "Each fee rate is named once"; spec/settlement/escrow.md, "A sponsored bounty award reserves the accepted award plus the security fee on top"
+// spec/settlement/vaultSnapshots.md, "Only a reviewed registry binding can obtain totals"; spec/settlement/evmScan.md, "A reviewed deployment record fixes the chain, page size and origin"; spec/settlement/money.md, "Each fee rate is named once"; spec/settlement/escrow.md, "A sponsored bounty award reserves the accepted award plus the security fee on top"; spec/settlement/money.md, "The project pool fee follows the reward month: 2% through December 2026 and 10% from January 2027"
 import { base58Decode } from "@repo/platform/chain/solana"
 import { parseBaseUnits, parseNativeCostLimit } from "../kernels/amounts.ts"
-import { payoutFeeBasisPoints, securityFeeOnTopBasisPoints, withdrawalFeeBasisPoints } from "../../gen/settlement__money.ts"
+import { payoutFeeBasisPoints, poolFeeRaisedFrom, securityFeeOnTopBasisPoints, withdrawalFeeBasisPoints } from "../../gen/settlement__money.ts"
 import { modeFeeAccepted } from "../kernels/fees.ts"
 import { type Chain, type NetworkKey, NETWORKS, SECURITY_FEE_BASIS_POINTS, chainFamily, isChain, isNativeAssetAddress, isNetworkKey } from "../kernels/networks.ts"
 
@@ -53,6 +53,9 @@ export interface EvmDeployment extends DeploymentCommon {
   readonly evmUpgrade: EvmUpgrade | undefined
   readonly maxNativeCostWei: string | undefined
   readonly bindingConsentNonceLimit: 1 | undefined
+  readonly kind?: "prize"
+  readonly prizeId?: string
+  readonly splitSigner?: string
 }
 
 export interface SolanaDeployment extends DeploymentCommon {
@@ -74,9 +77,11 @@ type Fields = Readonly<Record<string, unknown>>
 const POLICY_KEYS = ["schemaVersion", "effectiveCycle", "chain", "feeBasisPoints", "withdrawalFeeBasisPoints", "feeMode", "deployments"]
 const REVIEW_KEYS = ["authority", "vaultImplementation", "vaultImplementationCodeSha256", "factoryImplementation", "factoryImplementationCodeSha256"]
 const DEPLOYMENT_KEYS = ["network", "vault", "programId", "upgradeAuthority", "projectPda", "networkDomain", "asset", "owner", "identityAuthority", "feeRecipient", "deploymentTransaction", "sourceCommit", "codeSha256", "bindingDelaySeconds", "rotationDelaySeconds", "factory", "factoryCodeSha256", "registrar"]
+const SOLANA_PRIZE_KEYS = ["chain", "kind", "network", "programId", "prize", "owner", "prizeId", "mint", "networkDomain", "genesisHash", "splitSigner"]
 const DIGEST = /^[0-9a-f]{64}$/u
 const COMMIT = /^[0-9a-f]{40}$/u
 const EVM_TRANSACTION = /^0x[0-9a-f]{64}$/u
+const PRIZE_ID = /^0x[0-9a-f]{64}$/u
 const EVM_ACCOUNT = /^0x[0-9a-f]{40}$/u
 const BASE58 = /^[1-9A-HJ-NP-Za-km-z]+$/u
 const DELAY = /^(0|[1-9][0-9]{0,9})$/u
@@ -152,9 +157,22 @@ function deploymentKeys(entry: Fields, chain: Chain): ReadonlyArray<string> {
     ...(entry.evmUpgrade === undefined ? [] : ["evmUpgrade"]),
     ...(entry.maxNativeCostWei === undefined ? [] : ["maxNativeCostWei"]),
     ...(entry.bindingConsentNonceLimit === undefined ? [] : ["bindingConsentNonceLimit"]),
+    ...(entry.kind === undefined ? [] : ["kind", "prizeId", ...(entry.splitSigner === undefined ? [] : ["splitSigner"])]),
     ...DEPLOYMENT_KEYS,
     ...(chainFamily(chain) === "solana" ? ["rotationAuthority"] : []),
   ]
+}
+
+effect function solanaPrizeEntry(value: unknown) {
+  const entry = try exactKeys(value, SOLANA_PRIZE_KEYS)
+  const network = textOf(entry.network)
+  const facts = network !== undefined && isNetworkKey(network) ? NETWORKS[network] : undefined
+  const prizeId = textOf(entry.prizeId)
+  const networkDomain = textOf(entry.networkDomain)
+  if (entry.chain !== "solana" || entry.kind !== "prize" || facts === undefined || facts.family !== "solana" || entry.genesisHash !== facts.genesisHash
+    || prizeId === undefined || !PRIZE_ID.test(prizeId) || networkDomain === undefined || !DIGEST.test(networkDomain)
+    || ![entry.programId, entry.prize, entry.owner, entry.mint, entry.splitSigner].every((key) => fundingAddress("solana", key)))
+    throw new PolicyInvalid({ message: "Invalid prize deployment" })
 }
 
 effect function reviewedDeployment(projectId: string, scope: PolicyScope, onTop: boolean, chain: Chain, value: unknown, networks: Set<string>) {
@@ -165,6 +183,10 @@ effect function reviewedDeployment(projectId: string, scope: PolicyScope, onTop:
     throw new PolicyInvalid({ message: "Invalid EVM native cost limit" })
   if (entry.bindingConsentNonceLimit !== undefined && (!evm || entry.bindingConsentNonceLimit !== 1))
     throw new PolicyInvalid({ message: "Invalid binding consent nonce limit" })
+  const prizeId = textOf(entry.prizeId)
+  const splitSigner = textOf(entry.splitSigner)
+  if (entry.kind !== undefined && (!evm || entry.kind !== "prize" || prizeId === undefined || !PRIZE_ID.test(prizeId) || entry.evmUpgrade !== undefined || (splitSigner !== undefined && !EVM_ACCOUNT.test(splitSigner))))
+    throw new PolicyInvalid({ message: "Invalid prize deployment" })
   const roles = [textOf(entry.identityAuthority) ?? "", textOf(entry.feeRecipient) ?? ""]
   const evmUpgrade = entry.evmUpgrade === undefined ? undefined : try upgradeOf(entry.evmUpgrade, chain, roles)
   const network = textOf(entry.network)
@@ -219,6 +241,7 @@ effect function reviewedDeployment(projectId: string, scope: PolicyScope, onTop:
       ...common, family: "evm", chain, chainId, scanPageBlocks: facts.scanPageBlocks, gasCeiling: facts.gasCeiling,
       factory: factory ?? "", factoryCodeSha256: factoryCodeSha256 ?? "", registrar: registrar ?? "", evmUpgrade,
       maxNativeCostWei: textOf(entry.maxNativeCostWei), bindingConsentNonceLimit: entry.bindingConsentNonceLimit === 1 ? 1 : undefined,
+      ...(entry.kind === "prize" && prizeId !== undefined ? { kind: "prize" as const, prizeId, ...(splitSigner === undefined ? {} : { splitSigner }) } : {}),
     } satisfies EvmDeployment
   if (facts.family === "solana")
     return {
@@ -228,7 +251,7 @@ effect function reviewedDeployment(projectId: string, scope: PolicyScope, onTop:
   throw new PolicyInvalid({ message: "A project has one chain and one escrow per network" })
 }
 
-export effect function reviewedPolicy(projectId: string, value: unknown, scope: PolicyScope) {
+export effect function reviewedEntries(projectId: string, value: unknown, scope: PolicyScope) {
   const policy = try exactKeys(value, POLICY_KEYS)
   const chain = textOf(policy.chain)
   const feeBasisPoints = scope === "security-bounty" ? SECURITY_FEE_BASIS_POINTS : payoutFeeBasisPoints
@@ -240,12 +263,21 @@ export effect function reviewedPolicy(projectId: string, value: unknown, scope: 
     throw new PolicyInvalid({ message: "Invalid escrow chain or fee policy" })
   const networks = new Set<string>()
   const deployments: ReviewedDeployment[] = []
-  for (const entry of listed) deployments.push(try reviewedDeployment(projectId, scope, onTop, chain, entry, networks))
+  for (const entry of listed) {
+    const prize = fieldsOf(entry)?.kind === "prize"
+    if (prize && chain === "solana") try solanaPrizeEntry(entry)
+    else deployments.push(try reviewedDeployment(projectId, scope, onTop, chain, entry, prize ? new Set<string>() : networks))
+  }
   return deployments
 }
 
-export function awardFeeAccepted(deployment: { readonly scope: PolicyScope; readonly feeMode?: "charged-on-top" }, gross: bigint, fee: bigint): boolean {
-  return modeFeeAccepted(deployment.feeMode === "charged-on-top", deployment.scope === "security-bounty", gross, fee)
+export effect function reviewedPolicy(projectId: string, value: unknown, scope: PolicyScope) {
+  return (try reviewedEntries(projectId, value, scope)).filter((deployment) => deployment.family !== "evm" || deployment.kind !== "prize")
+}
+
+export function awardFeeAccepted(deployment: { readonly scope: PolicyScope; readonly feeMode?: "charged-on-top"; readonly kind?: "prize" }, gross: bigint, fee: bigint): boolean {
+  const accepted = (month: number) => modeFeeAccepted(deployment.feeMode === "charged-on-top", deployment.scope === "security-bounty", gross, fee, month)
+  return accepted(0) || deployment.kind !== "prize" && accepted(poolFeeRaisedFrom)
 }
 
 export function vaultKeyOf(deployment: { readonly network: string; readonly vault: string; readonly family: "evm" | "solana" }): string {

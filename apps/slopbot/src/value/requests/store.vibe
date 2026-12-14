@@ -181,14 +181,14 @@ function sameTarget(alias: string, target: Target): Statement {
 const parkedRepresentatives = sql`SELECT min(pr.delivery_id) FROM slopbot_value_requests pr JOIN slopbot_value_processing pp ON pp.delivery_id = pr.delivery_id
   WHERE pp.state = 'waiting' AND pp.outcome = 'parked' AND pp.retry_at IS NULL GROUP BY pr.repository_id, pr.owner, pr.repo`
 
-function parkedScope(target: Target): Scope {
+export function parkedScope(target: Target): Scope {
   return {
     name: `parked value requests of ${target.owner}/${target.repo}`,
     deliveries: sql`${parkedRow} AND ((${sameTarget("r", target)}) OR r.delivery_id IN (${parkedRepresentatives}))`,
     installation: sql`0`,
     groups: sql`0`,
-    checks: sql`(${sameTarget("c", target)}) OR EXISTS (SELECT 1 FROM slopbot_value_requests pr JOIN slopbot_value_processing pp ON pp.delivery_id = pr.delivery_id
-      WHERE pp.state = 'waiting' AND pp.outcome = 'parked' AND pp.retry_at IS NULL AND pr.repository_id = c.repository_id AND pr.owner = c.owner AND pr.repo = c.repo)`,
+    checks: sql`(${sameTarget("c", target)}) OR (c.repository_id, c.owner, c.repo) IN (SELECT pr.repository_id, pr.owner, pr.repo FROM slopbot_value_processing pp
+      JOIN slopbot_value_requests pr ON pr.delivery_id = pp.delivery_id WHERE pp.outcome = 'parked' AND pp.state = 'waiting' AND pp.retry_at IS NULL)`,
   }
 }
 
@@ -265,10 +265,10 @@ type DueKind = "unread" | "waiting" | "expired"
 const maxPaused = 60
 const dueKinds: ReadonlyArray<DueKind> = ["unread", "waiting", "expired"]
 
-function dueRead(kind: DueKind, now: string, limit: number, paused: ReadonlyArray<number>, after?: DueRow): Statement {
+export function dueRead(kind: DueKind, now: string, limit: number, paused: ReadonlyArray<number>, after?: DueRow): Statement {
   const [head, ...rest] = paused
   const unpaused = head === undefined ? sql`` : sql` AND r.installation_id NOT IN ${list([head, ...rest])}`
-  const past = (at: Statement, id: Statement) => after === undefined ? sql`1` : sql`(${at} > ${after.due_at} OR (${at} = ${after.due_at} AND ${id} > ${after.delivery_id}))`
+  const past = (at: Statement, id: Statement) => after === undefined ? sql`1` : sql`(${at}, ${id}) > (${after.due_at}, ${after.delivery_id})`
   if (kind === "unread") {
     return sql`SELECT r.delivery_id, r.installation_id, r.repository_id, r.owner, r.repo, r.pull_request_number, r.received_at AS due_at
       FROM slopbot_value_requests r LEFT JOIN slopbot_value_processing p ON p.delivery_id = r.delivery_id

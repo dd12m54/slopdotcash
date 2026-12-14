@@ -72,9 +72,93 @@ export function followsImports(path: string): boolean {
   return !path.startsWith(GENERATOR_DIRECTORY) && (CODE.test(path) || path.endsWith(".md"));
 }
 
+const SPECIFIER_BEFORE = /(?:from|import|require\s*\(|import\s*\()\s*$/u;
+
+type MaskFrame = { readonly kind: "template"; readonly keep: boolean } | { kind: "expression"; depth: number };
+
+/** @throws {never} */
+function maskNonCode(text: string): string {
+  let out = "";
+  let tailEnd = 0;
+  const append = (chunk: string): void => {
+    for (let at = chunk.length - 1; at >= 0; at -= 1)
+      if (!/\s/u.test(chunk[at] ?? "")) {
+        tailEnd = out.length + at + 1;
+        break;
+      }
+    out += chunk;
+  };
+  let index = 0;
+  const stack: MaskFrame[] = [];
+  const blank = (chunk: string): string => chunk.replace(/[^\n]/gu, " ");
+  while (index < text.length) {
+    const char = text[index] ?? "";
+    const next = text[index + 1] ?? "";
+    const top = stack[stack.length - 1];
+    if (top?.kind === "template") {
+      if (char === "\\") {
+        append(top.keep ? text.slice(index, index + 2) : blank(text.slice(index, index + 2)));
+        index += 2;
+      } else if (char === "`") {
+        append(char);
+        stack.pop();
+        index += 1;
+      } else if (char === "$" && next === "{") {
+        append("${");
+        stack.push({ kind: "expression", depth: 1 });
+        index += 2;
+      } else {
+        append(top.keep || char === "\n" ? char : " ");
+        index += 1;
+      }
+      continue;
+    }
+    const tail = out.slice(Math.max(0, tailEnd - 129), tailEnd);
+    if (char === "/" && (next === "/" || next === "*")) {
+      const end = next === "/" ? text.indexOf("\n", index) : text.indexOf("*/", index + 2);
+      const stop = end === -1 ? text.length : next === "/" ? end : end + 2;
+      append(blank(text.slice(index, stop)));
+      index = stop;
+    } else if (char === '"' || char === "'") {
+      let stop = index + 1;
+      while (stop < text.length && text[stop] !== char && text[stop] !== "\n") stop += text[stop] === "\\" ? 2 : 1;
+      const chunk = text.slice(index, Math.min(stop + 1, text.length));
+      append(SPECIFIER_BEFORE.test(tail) ? chunk : `${char}${blank(chunk.slice(1, -1))}${chunk.endsWith(char) && chunk.length > 1 ? char : ""}`);
+      index = Math.min(stop + 1, text.length);
+    } else if (char === "`") {
+      append(char);
+      stack.push({ kind: "template", keep: SPECIFIER_BEFORE.test(tail) });
+      index += 1;
+    } else if (char === "/" && (!/[\w$\])}"'`]/u.test(tail.slice(-1)) || /\b(?:return|typeof|case|in|of|new|delete|void|yield|await|do|else)$/u.test(tail))) {
+      let stop = index + 1;
+      let inClass = false;
+      while (stop < text.length && text[stop] !== "\n") {
+        if (text[stop] === "\\") stop += 1;
+        else if (text[stop] === "[") inClass = true;
+        else if (text[stop] === "]") inClass = false;
+        else if (text[stop] === "/" && !inClass) break;
+        stop += 1;
+      }
+      append(blank(text.slice(index, Math.min(stop + 1, text.length))));
+      index = Math.min(stop + 1, text.length);
+    } else {
+      if (top?.kind === "expression") {
+        if (char === "{") top.depth += 1;
+        else if (char === "}") {
+          top.depth -= 1;
+          if (top.depth === 0) stack.pop();
+        }
+      }
+      append(char);
+      index += 1;
+    }
+  }
+  return out;
+}
+
 /** @throws {never} */
 export function codeImports(text: string): string[] {
-  return [...text.matchAll(IMPORT)].map((match) => match[1] ?? match[2] ?? match[3] ?? "");
+  return [...maskNonCode(text).matchAll(IMPORT)].map((match) => match[1] ?? match[2] ?? match[3] ?? "");
 }
 
 /** @throws {never} */
@@ -128,7 +212,8 @@ function exported(exports: Readonly<Record<string, unknown>>, subpath: string): 
 /** @throws {never} */
 export function resolveImport(from: string, specifier: string, workspace: Workspace): Resolved {
   if (specifier.startsWith("./") || specifier.startsWith("../")) return located(posix.normalize(posix.join(posix.dirname(from), specifier)), workspace);
-  if (specifier.startsWith("node:")) return { kind: "external" };
+  if (specifier.startsWith("node:") || specifier.startsWith("cloudflare:")) return { kind: "external" };
+  if (specifier.trim() === "" || specifier === "." || specifier === ".." || specifier.startsWith("/") || /^[a-z][a-z0-9+.-]*:/iu.test(specifier)) return { kind: "unresolved" };
   const owner = [...workspace.packages]
     .filter((pkg) => specifier === pkg.name || specifier.startsWith(`${pkg.name}/`))
     .sort((left, right) => right.name.length - left.name.length)[0];

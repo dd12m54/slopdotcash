@@ -327,12 +327,13 @@ layer(Layer.merge(Backend, webCrypto), { excludeTestServices: true, timeout: "30
     })
   })
 
-  it.effect(`Connect an X profile, refuse a reserved X ID and disconnect (spec/backend/xConnection.md, "A start replaces the member's earlier flows and binds the originating session"; spec/backend/xConnection.md, "The callback claims one live pending flow whose originating session is still live"; spec/backend/xConnection.md, "The verified X ID is reserved forever to the first GitHub identity that links it"; spec/backend/accounts.md, "The X flow is started by a live session and committed only while that session lives")`, () => effect {
+  it.effect(`Connect an X profile, refuse a reserved X ID and disconnect (spec/backend/xConnection.md, "A start replaces the member's earlier flows and binds the originating session"; spec/backend/xConnection.md, "The callback claims one live pending flow whose originating session is still live"; spec/backend/xConnection.md, "The verified X ID is reserved forever to the first GitHub identity that links it"; spec/backend/accounts.md, "Story: Connect an optional public X profile"; spec/backend/accounts.md, "The X flow is started by a live session and committed only while that session lives")`, () => effect {
     const area = try Area
     const hubot = try area.signIn("8", "hubot")
     const mona = try area.signIn("9", "mona")
     const signedOut = shown(try get("/api/v1/points/x/me"))
     const before = fields(try get("/api/v1/points/x/me", hubot))
+    const privateStart = shown(try post(at.x, "/api/v1/points/x/start", { public: false }, hubot))
     const started = try post(at.x, "/api/v1/points/x/start", { public: true }, hubot)
     const flow = flowOf(started)
     const connected = try callback(flow.state, flow.capability, "code=good-code")
@@ -354,6 +355,7 @@ layer(Layer.merge(Backend, webCrypto), { excludeTestServices: true, timeout: "30
     const flows = try area.sql("SELECT actor_id FROM points_x_flows WHERE actor_id IN (?, ?)", "U_hubot", "U_mona")
     try same({
       signedOut,
+      privateStart,
       before,
       started: [started.status, flow.url.origin + flow.url.pathname, flow.url.searchParams.get("redirect_uri"), flow.url.searchParams.get("scope"), flow.state.length, flow.capability.length],
       connected,
@@ -374,6 +376,7 @@ layer(Layer.merge(Backend, webCrypto), { excludeTestServices: true, timeout: "30
       calls: xWorld.calls,
     }, {
       signedOut: [401, "not_signed_in"],
+      privateStart: [409, "public_visibility_required"],
       before: { configured: true, account: null },
       started: [200, "https://x.com/i/oauth2/authorize", `${origin}/api/v1/points/x/callback`, "tweet.read users.read", 43, 43],
       connected: [303, "/points?x=connected", true],
@@ -398,13 +401,13 @@ layer(Layer.merge(Backend, webCrypto), { excludeTestServices: true, timeout: "30
   it.effect('Verify an address, choose consent, unsubscribe and meet the request limit (spec/backend/email.md, "A verification request records the requested consent and is idempotent per request key"; spec/backend/email.md, "Verification is account-bound, single-use, unexpired and applies the consent requested with it"; spec/backend/email.md, "Consent changes are compare-and-set and enabling binds the exact destination version"; spec/backend/email.md, "Unsubscribe withdraws both categories only for the destination version its token was issued for"; spec/backend/accounts.md, "Email requests, verification and consent changes need a live session of the same account, and the outbox sees each change"; spec/backend/accounts.md, "Active memberships are public and a hide request is refused")', () => effect {
     const area = try Area
     const nora = try area.signIn("10", "nora")
-    const request = { email: " nora@example.test ", enabled: true, idempotencyKey: "nora-request-0001", securityEnabled: true }
+    const request = { email: " nora@Example.Test ", enabled: true, idempotencyKey: "nora-request-0001", securityEnabled: true }
     const signedOut = shown(try get("/api/v1/notifications/email"))
     const otherActor = shown(try get("/api/v1/notifications/email", nora, { "x-slop-expected-github-id": "11" }))
     const initial = fields(try get("/api/v1/notifications/email", nora))
     const requested = try post(at.email, "/api/v1/notifications/email/verification", request, nora)
     const pending = fields(requested).pending as Body | null
-    const replayed = (try post(at.email, "/api/v1/notifications/email/verification", request, nora)).status
+    const replayed = (try post(at.email, "/api/v1/notifications/email/verification", { ...request, email: "nora@example.test" }, nora)).status
     const conflicting = shown(try post(at.email, "/api/v1/notifications/email/verification", { ...request, enabled: false }, nora))
     const limited = try post(at.email, "/api/v1/notifications/email/verification", { ...request, idempotencyKey: "nora-request-0002" }, nora)
     const forged = shown(try post(at.email, "/api/v1/notifications/email/verification", { ...request, githubId: "7" }, nora))
