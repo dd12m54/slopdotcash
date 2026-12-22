@@ -1,0 +1,62 @@
+name: Charter monthly standings browser evidence
+on:
+  push:
+    branches: [evidence/18303-3295eb6]
+permissions:
+  contents: read
+jobs:
+  capture:
+    if: github.repository == 'dd12m54/slopdotcash'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: before
+            ref: 8b0dac262fcf28e0ff44386a7800d25620a31b86
+          - label: after
+            ref: 3295eb62d1d35f3672980f33c0d9075aa72033e3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: evidence
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.ref }}
+          path: work
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 26.13.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+        with:
+          version: 10.24.0
+          package_json_file: work/package.json
+      - name: Install locked dependencies
+        working-directory: work
+        run: pnpm install --frozen-lockfile
+      - name: Build and capture the project route
+        env:
+          LABEL: ${{ matrix.label }}
+          GOMEMLIMIT: 3500MiB
+          GOMAXPROCS: "3"
+          RECORD: "1"
+        run: |
+          cp evidence/*.* .
+          (cd work && pnpm gen && pnpm --dir packages/design-system build && pnpm --dir packages/frontend exec playwright install chromium)
+          for pkg in apps/app packages/frontend apps/backend apps/points apps/slopbot apps/settlement apps/operations apps/fees; do
+            node warm.mjs "work/$pkg"
+          done
+          node client.mjs "$LABEL"
+          node scene.mjs "$LABEL" | tee "$LABEL.log"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: standings-${{ matrix.label }}
+          path: |
+            ${{ matrix.label }}.png
+            ${{ matrix.label }}.log
+            captures/
+          retention-days: 14
