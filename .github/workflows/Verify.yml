@@ -7,6 +7,11 @@ on:
         description: "Commit SHA to verify"
         required: true
         type: string
+      tasks:
+        description: "Optional space-separated turbo tasks to rerun instead of full verify (e.g. @repo/contracts#build @repo/frontend#test:browser)"
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -28,23 +33,23 @@ jobs:
           ref: ${{ inputs.sha }}
           fetch-depth: 1
 
-      - name: Setup Node
-        uses: actions/setup-node@v4
+      # Upstream setup: Node, pnpm, Dafny, Foundry+solc+z3, Quint evaluator,
+      # Chromium, pinned merge Git, and the workspace install.
+      - name: Setup verification tools
+        uses: ./.github/actions/setup
         with:
-          node-version: 26
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 10.24.0
-
-      - name: Install
-        run: pnpm install --frozen-lockfile
+          job: verify
 
       - name: Verify
+        env:
+          TASKS: ${{ inputs.tasks }}
         run: |
           set -o pipefail
-          pnpm verify --continue --concurrency=1 2>&1 | tee verify.log
+          if [ -n "$TASKS" ]; then
+            pnpm all $TASKS --continue --concurrency=1 2>&1 | tee verify.log
+          else
+            pnpm verify --continue --concurrency=1 2>&1 | tee verify.log
+          fi
 
       - name: Upload log
         if: always()
