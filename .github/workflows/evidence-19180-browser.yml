@@ -35,5 +35,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: browser-19180-log
-          path: browser-19180.log
+          path: |
+            browser-19180.log
+            packages/frontend/.cache/vitest/attachments/**
+            packages/frontend/test/__traces__/**
           retention-days: 30
