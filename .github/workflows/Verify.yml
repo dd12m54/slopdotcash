@@ -46,9 +46,9 @@ jobs:
         run: |
           set -o pipefail
           if [ -n "$TASKS" ]; then
-            pnpm all $TASKS --continue --concurrency=1 2>&1 | tee verify.log
+            pnpm all $TASKS --continue --concurrency=3 2>&1 | tee verify.log
           else
-            pnpm verify --continue --concurrency=1 2>&1 | tee verify.log
+            pnpm verify --continue --concurrency=3 2>&1 | tee verify.log
           fi
 
       - name: Upload log
