@@ -118,8 +118,6 @@ effect function walkDeliveries(summary: RedeliverySummary) {
     summary.pages += 1
     const entries = try decoded(DeliveryPage, try parsed(withExactIds(answer.bytes), "/app/hook/deliveries"), "/app/hook/deliveries")
     const records = try recordsOf([...new Set(entries.filter((entry) => failedDeliveryStatus(entry.status_code) || (entry.redelivery && acceptedDeliveryStatus(entry.status_code))).map((entry) => entry.guid))])
-    // An older successful retry can follow a newer failure on this page.
-    // Use only the current scan window, without waiting for the next page.
     for (const entry of entries) {
       const order = orderOf(entry.delivered_at)
       if (order === undefined || !deliveryIdText.test(entry.id)) continue
